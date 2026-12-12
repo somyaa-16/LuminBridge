@@ -26,6 +26,7 @@ import type {
   HospitalBid,
   HospitalConsultation,
   HospitalQuoteRequest,
+  ConsultationRequest,
   ConsultationAppointmentSlot,
   MedicalCase,
   PassportField,
@@ -100,6 +101,9 @@ export function LuminBridgeApp() {
     broken_at_audit_id: null as string | null,
   });
   const [hospitalQuotes, setHospitalQuotes] = useState<HospitalQuoteRequest[]>([]);
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(null);
+  const [consultationRequests, setConsultationRequests] =
+    useState<ConsultationRequest[]>([]);
   const [hospitalBids, setHospitalBids] = useState<HospitalBid[]>([]);
   const [consultations, setConsultations] =
     useState<HospitalConsultation[]>([]);
@@ -232,7 +236,22 @@ export function LuminBridgeApp() {
       })
       .then((data) => {
         if (cancelled) return;
-        setHospitalQuotes(data.quotes ?? []);
+        const loadedQuotes = data.quotes ?? [];
+        setHospitalQuotes(loadedQuotes);
+        setSelectedHospitalId(
+          (current) =>
+            current ??
+            loadedQuotes.find(
+              (quote: HospitalQuoteRequest) => quote.status === "PRICE_LOCKED"
+            )?.hospital_id ??
+            loadedQuotes.find(
+              (quote: HospitalQuoteRequest) => quote.status === "CONFIRMED"
+            )?.hospital_id ??
+            loadedQuotes.find(
+              (quote: HospitalQuoteRequest) => quote.status === "REQUESTED"
+            )?.hospital_id ??
+            null
+        );
         if (data.auditLog) setAuditLog(data.auditLog);
         if (data.auditIntegrity) setAuditIntegrity(data.auditIntegrity);
       })
@@ -241,6 +260,42 @@ export function LuminBridgeApp() {
         setError(
           reason instanceof Error ? reason.message : "Unable to load quotes"
         );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [medicalCase?.case_id]);
+
+  useEffect(() => {
+    const caseId = medicalCase?.case_id;
+    if (!caseId) return;
+
+    let cancelled = false;
+    fetch(`/api/consultations?case_id=${encodeURIComponent(caseId)}`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "Unable to load consultation requests.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setConsultationRequests(data.requests ?? []);
+        if (data.auditLog) setAuditLog(forCase(data.auditLog, caseId));
+        if (data.auditIntegrity) setAuditIntegrity(data.auditIntegrity);
+      })
+      .catch((reason) => {
+        if (!cancelled) {
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Unable to load consultation requests."
+          );
+        }
       });
 
     return () => {
@@ -362,6 +417,15 @@ export function LuminBridgeApp() {
       }
       if (data.auditIntegrity) setAuditIntegrity(data.auditIntegrity);
       if (data.quotes) setHospitalQuotes(data.quotes);
+      if (data.requests) setConsultationRequests(data.requests);
+      if (data.request) {
+        setConsultationRequests((current) => [
+          data.request,
+          ...current.filter(
+            (request) => request.request_id !== data.request.request_id
+          ),
+        ]);
+      }
       if (data.checkins) setCheckins(data.checkins);
       return data;
     } finally {
@@ -458,6 +522,8 @@ export function LuminBridgeApp() {
         forCase(data.consentGrants, data.medicalCase.case_id)
       );
       setHospitalQuotes([]);
+      setSelectedHospitalId(null);
+      setConsultationRequests([]);
       setAuditLog(forCase(data.auditLog, data.medicalCase.case_id));
       setAuditIntegrity(data.auditIntegrity ?? auditIntegrity);
     } catch (reason) {
@@ -498,6 +564,7 @@ export function LuminBridgeApp() {
 
   const handleQuoteRequest = async (hospitalId: string) => {
     if (!medicalCase) return;
+    setSelectedHospitalId(hospitalId);
     await runAction("/api/quotes", {
       action: "request_quote",
       case_id: medicalCase.case_id,
@@ -506,12 +573,46 @@ export function LuminBridgeApp() {
   };
 
   const handleQuoteLock = async (quoteId: string) => {
+    const quote = hospitalQuotes.find((entry) => entry.quote_id === quoteId);
+    if (quote) setSelectedHospitalId(quote.hospital_id);
     await runAction("/api/quotes", {
       action: "lock_quote",
       quote_id: quoteId,
-    }).catch((reason) =>
-      setError(reason instanceof Error ? reason.message : "Price Lock failed")
-    );
+    });
+  };
+
+  const handleConsultationRequest = async (payload: {
+    hospital_id: string;
+    quote_id?: string;
+    doctor_name?: string;
+    preferred_at: string;
+    reason: string;
+    consent_to_share_request: true;
+  }) => {
+    if (!medicalCase) throw new Error("Create a case before requesting a consultation.");
+    setSelectedHospitalId(payload.hospital_id);
+    await runAction("/api/consultations", {
+      action: "request_consultation",
+      case_id: medicalCase.case_id,
+      ...payload,
+    });
+  };
+
+  const handleUpdateConsultationRequest = async (
+    requestId: string,
+    status: "ACCEPTED" | "REJECTED" | "SCHEDULED",
+    details?: {
+      meeting_at?: string;
+      doctor_name?: string;
+      meeting_details?: string;
+    }
+  ) => {
+    await runAction("/api/consultations", {
+      action: "demo_update_consultation_request",
+      request_id: requestId,
+      status,
+      ...details,
+    });
   };
 
   const handleSubmitCheckin = async (payload: {
@@ -696,6 +797,10 @@ export function LuminBridgeApp() {
               fields={fields}
               documents={documents}
               quotes={hospitalQuotes}
+              consultationRequests={consultationRequests}
+              consultations={consultations}
+              selectedHospitalId={selectedHospitalId}
+              onSelectHospital={setSelectedHospitalId}
               busy={busy}
               onRequestQuote={handleQuoteRequest}
               onLockQuote={handleQuoteLock}
@@ -729,7 +834,11 @@ export function LuminBridgeApp() {
               bids={hospitalBids}
               consultations={consultations}
               slots={consultationSlots}
-              onScheduleMeeting={() => setActiveTab("bids")}
+              consultationRequests={consultationRequests}
+              selectedHospitalId={selectedHospitalId}
+              onSelectHospital={setSelectedHospitalId}
+              onScheduleMeeting={handleConsultationRequest}
+              onUpdateConsultationRequest={handleUpdateConsultationRequest}
             />
           )}
         </div>

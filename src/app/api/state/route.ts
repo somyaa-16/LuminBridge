@@ -17,6 +17,7 @@ export async function GET() {
     fields: store.fields,
     consentGrants: store.consentGrants,
     auditLog: store.auditLog,
+    bids: store.bids,
     reconciliations: store.reconciliations,
     checkins: store.checkins,
     auditIntegrity: getAuditIntegritySummary(),

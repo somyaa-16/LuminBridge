@@ -252,6 +252,34 @@ export interface HospitalConsultation {
   appointments: ConsultationAppointment[];
 }
 
+export interface ConsultationRequest {
+  request_id: string;
+  case_id: string;
+  patient_alias: string;
+  patient_age_years: number;
+  quote_id: string | null;
+  hospital_id: string;
+  hospital_name: string;
+  requested_procedure: string;
+  doctor_name: string | null;
+  preferred_at: string;
+  reason: string;
+  status:
+    | "REQUESTED"
+    | "ACCEPTED"
+    | "REJECTED"
+    | "SCHEDULED"
+    | "CONFIRMED"
+    | "DECLINED";
+  requested_at: string;
+  response_note: string | null;
+  consent_grant_id: string;
+  response_source?: "DEMO" | "HOSPITAL" | null;
+  meeting_at?: string | null;
+  meeting_details?: string | null;
+  meeting_url?: string | null;
+}
+
 export interface BillingReconciliation {
   reconciliation_id: string;
   bid_id: string;

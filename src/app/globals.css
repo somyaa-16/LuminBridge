@@ -716,6 +716,253 @@ button:active:not(:disabled) {
   text-align: right;
 }
 
+.lb-journey-tracker,
+.lb-patient-consultation-status {
+  margin-top: 20px;
+  padding: 20px 22px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+}
+
+.lb-journey-tracker h2,
+.lb-patient-consultation-status h2 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.lb-journey-tracker ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lb-journey-tracker li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lb-journey-step-number {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  place-items: center;
+  border: 1px solid var(--border-hairline);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lb-journey-tracker li.is-complete {
+  color: var(--ink);
+}
+
+.lb-journey-tracker li.is-complete .lb-journey-step-number {
+  border-color: #b9ccc3;
+  background: #edf4f1;
+  color: #11382f;
+}
+
+.lb-journey-demo-note {
+  margin: 14px 0 0;
+  color: #9a5b00;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lb-patient-consultation-status > div {
+  margin-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.lb-patient-consultation-status article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.lb-patient-consultation-status article strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.lb-patient-consultation-status article p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.lb-patient-consultation-status article .lb-request-pending-note {
+  color: #9a5b00;
+  font-weight: 600;
+}
+
+.lb-patient-consultation-status article a {
+  display: inline-block;
+  margin-top: 7px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lb-patient-consultation-status article > span {
+  align-self: start;
+  border-radius: 999px;
+  background: #f5f7f2;
+  color: #173e32;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 10px;
+}
+
+.lb-patient-consultation-status article > span.is-demo {
+  background: #fff8e6;
+  color: #9a5b00;
+}
+
+.lb-patient-consultation-status article small {
+  grid-column: 1 / -1;
+  color: #9a5b00;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lb-price-lock-panel {
+  margin-top: 20px;
+  padding: 22px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+}
+
+.lb-price-lock-panel-heading,
+.lb-price-lock-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.lb-price-lock-panel-heading > div > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lb-price-lock-panel-heading h2 {
+  margin: 7px 0 0;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 500;
+}
+
+.lb-price-lock-panel-heading > div > span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.lb-price-lock-panel-heading select {
+  max-width: 290px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hairline);
+  background: #fff;
+  color: var(--ink);
+}
+
+.lb-price-lock-details {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.lb-price-lock-summary > span,
+.lb-price-lock-details > p,
+.lb-price-lock-terms p,
+.lb-price-lock-action > p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.lb-price-lock-summary > strong {
+  color: var(--ink);
+  font-size: 19px;
+  text-align: right;
+}
+
+.lb-price-lock-summary small {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.lb-price-lock-terms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.lb-price-lock-terms strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.lb-price-lock-terms p {
+  margin: 4px 0 0;
+}
+
+.lb-price-lock-awaiting,
+.lb-price-lock-status {
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  background: #f5f7f2;
+  color: #525855;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lb-price-lock-status {
+  background: #edf4f1;
+  color: #11382f;
+}
+
+.lb-price-lock-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.lb-price-lock-action > p {
+  margin: 0 auto 0 0;
+}
+
+.lb-price-lock-action .lb-price-lock-button {
+  min-width: 200px;
+}
+
 .lb-discovery-controls {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) 220px 164px auto;
@@ -1885,6 +2132,10 @@ button:active:not(:disabled) {
     grid-template-columns: minmax(220px, 1fr) 220px 164px;
   }
 
+  .lb-price-lock-panel-heading {
+    flex-direction: column;
+  }
+
   .lb-discovery-controls > p {
     grid-column: 1 / -1;
   }
@@ -1938,6 +2189,50 @@ button:active:not(:disabled) {
 
   .lb-discovery-controls {
     grid-template-columns: 1fr;
+  }
+
+  .lb-price-lock-panel {
+    padding: 16px;
+  }
+
+  .lb-journey-tracker,
+  .lb-patient-consultation-status {
+    padding: 16px;
+  }
+
+  .lb-journey-tracker ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lb-patient-consultation-status article {
+    grid-template-columns: 1fr;
+  }
+
+  .lb-price-lock-panel-heading > label,
+  .lb-price-lock-panel-heading select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .lb-price-lock-summary {
+    flex-direction: column;
+  }
+
+  .lb-price-lock-summary > strong {
+    text-align: left;
+  }
+
+  .lb-price-lock-terms {
+    grid-template-columns: 1fr;
+  }
+
+  .lb-price-lock-action {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .lb-price-lock-action .lb-price-lock-button {
+    width: 100%;
   }
 
   .lb-discovery-controls > p {

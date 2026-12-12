@@ -39,6 +39,14 @@ const ACTION_LABELS: Record<string, string> = {
   REVOKE_CONSENT: "Access turned off",
   GRANT_CONSENT: "Access restored",
   REQUEST_HOSPITAL_QUOTE: "Quote requested",
+  REQUEST_DOCTOR_CONSULTATION: "Doctor consultation requested",
+  GRANT_CONSULTATION_APPOINTMENT_CONSENT: "Consultation request sharing enabled",
+  DEMO_ACCEPTED_CONSULTATION_REQUEST: "Demo consultation request accepted",
+  DEMO_REJECTED_CONSULTATION_REQUEST: "Demo consultation request rejected",
+  DEMO_SCHEDULED_CONSULTATION_REQUEST: "Demo consultation scheduled",
+  HOSPITAL_ACCEPTED_CONSULTATION_REQUEST: "Hospital accepted consultation request",
+  HOSPITAL_REJECTED_CONSULTATION_REQUEST: "Hospital rejected consultation request",
+  HOSPITAL_SCHEDULED_CONSULTATION_REQUEST: "Hospital scheduled consultation",
   PATIENT_READ_HOSPITAL_QUOTES: "Hospital quotes viewed",
   POSTOP_CHECKIN_SUBMITTED: "Recovery update saved",
   POSTOP_CHECKIN_ESCALATION_TRIGGERED: "Recovery update flagged",
@@ -52,6 +60,7 @@ function actorLabel(role: string) {
   if (role === "LOCAL_PCP") return "Local doctor";
   if (role === "BIDDING_TEAM") return "Hospital quote team";
   if (role === "SYSTEM") return "System";
+  if (role === "DEMO_SIMULATION") return "Demo simulation";
   return "Care team";
 }
 

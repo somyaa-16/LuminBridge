@@ -7,6 +7,7 @@ import type {
   BillingReconciliation,
   CareLoopPhoto,
   CheckinSubmission,
+  ConsultationRequest,
   ConsultationAppointmentSlot,
   ConsentGrant,
   ConsentGranteeType,
@@ -35,6 +36,7 @@ export interface LuminBridgeStore {
   platformPayments: PlatformFeePayment[];
   hospitalTreatmentPayments: HospitalTreatmentPayment[];
   consultations: HospitalConsultation[];
+  consultationRequests: ConsultationRequest[];
   consultationSlots: ConsultationAppointmentSlot[];
   reconciliations: BillingReconciliation[];
   checkins: CheckinSubmission[];
@@ -53,6 +55,7 @@ function createInitialStore(): LuminBridgeStore {
     platformPayments: [],
     hospitalTreatmentPayments: [],
     consultations: [],
+    consultationRequests: [],
     consultationSlots: [],
     reconciliations: [],
     checkins: [],
@@ -72,6 +75,7 @@ export function getStore(): LuminBridgeStore {
   globalThis.__luminBridgeStore.platformPayments ??= [];
   globalThis.__luminBridgeStore.hospitalTreatmentPayments ??= [];
   globalThis.__luminBridgeStore.consultations ??= [];
+  globalThis.__luminBridgeStore.consultationRequests ??= [];
   globalThis.__luminBridgeStore.consultationSlots ??= [];
   globalThis.__luminBridgeStore.careLoopPhotos ??= [];
   globalThis.__luminBridgeStore.hospitalQuotes.forEach((quote) => {

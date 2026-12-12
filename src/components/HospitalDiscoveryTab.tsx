@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { ArrowUpRight, MapPin, Search } from "lucide-react";
 import type {
   HospitalQuoteRequest,
+  ConsultationRequest,
+  HospitalConsultation,
   MedicalCase,
   PassportField,
   SourceDocument,
@@ -19,6 +21,10 @@ interface HospitalDiscoveryTabProps {
   fields: PassportField[];
   documents: SourceDocument[];
   quotes: HospitalQuoteRequest[];
+  consultationRequests: ConsultationRequest[];
+  consultations: HospitalConsultation[];
+  selectedHospitalId: string | null;
+  onSelectHospital: (hospitalId: string) => void;
   busy: boolean;
   onRequestQuote: (hospitalId: string) => Promise<void>;
   onLockQuote: (quoteId: string) => Promise<void>;
@@ -154,6 +160,10 @@ export function HospitalDiscoveryTab({
   fields,
   documents,
   quotes,
+  consultationRequests,
+  consultations,
+  selectedHospitalId,
+  onSelectHospital,
   busy,
   onRequestQuote,
   onLockQuote,
@@ -182,8 +192,52 @@ export function HospitalDiscoveryTab({
     "Not provided";
   const lockedQuote =
     quotes.find((quote) => quote.status === "PRICE_LOCKED") ?? null;
+  const selectedHospital =
+    HOSPITAL_DIRECTORY.find(
+      (hospital) => hospital.id === selectedHospitalId
+    ) ?? null;
+  const selectedHospitalQuotes = quotes
+    .filter((quote) => quote.hospital_id === selectedHospital?.id)
+    .sort(
+      (left, right) =>
+        Date.parse(right.requested_at) - Date.parse(left.requested_at)
+    );
+  const selectedQuote = selectedHospitalQuotes[0] ?? null;
+  const hasConfirmedQuote =
+    (selectedQuote?.status === "CONFIRMED" ||
+      selectedQuote?.status === "PRICE_LOCKED") &&
+    selectedQuote.hospital_amount_inr !== null &&
+    selectedQuote.hospital_amount_usd !== null;
+  const quoteIsCurrent =
+    (selectedQuote?.status === "CONFIRMED" ||
+      selectedQuote?.status === "PRICE_LOCKED") &&
+    selectedQuote.valid_until !== null &&
+    selectedQuote.hospital_amount_inr !== null &&
+    selectedQuote.hospital_amount_usd !== null;
+  const canLockSelectedQuote =
+    quoteIsCurrent &&
+    selectedQuote?.status === "CONFIRMED" &&
+    selectedQuote.surgeon_reviewed &&
+    !quotes.some((quote) => quote.status === "PRICE_LOCKED");
+  const [lockError, setLockError] = useState<string | null>(null);
+  const [lockSuccess, setLockSuccess] = useState<string | null>(null);
   const illustrativeEstimate =
     ILLUSTRATIVE_ESTIMATES[medicalCase.target_procedure] ?? null;
+  const quoteRequested = selectedHospitalQuotes.length > 0;
+  const consultationBooked = consultations.some(
+    (consultation) =>
+      consultation.hospital_id === selectedHospitalId &&
+      consultation.appointments.some(
+        (appointment) => appointment.status === "CONFIRMED"
+      )
+  );
+  const consultationScheduled =
+    consultationBooked ||
+    consultationRequests.some(
+      (request) =>
+        request.hospital_id === selectedHospitalId &&
+        (request.status === "SCHEDULED" || request.status === "CONFIRMED")
+    );
 
   const hospitals = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -252,6 +306,175 @@ export function HospitalDiscoveryTab({
         Indicative Price – Subject to Hospital Confirmation
       </p>
 
+      <section className="lb-journey-tracker" aria-label="Patient journey">
+        <h2>Your care journey</h2>
+        <ol>
+          {[
+            { label: "Hospital Selected", complete: Boolean(selectedHospitalId) },
+            { label: "Quote Requested", complete: quoteRequested },
+            {
+              label: "Price Locked",
+              complete: selectedHospitalQuotes.some(
+                (quote) => quote.status === "PRICE_LOCKED"
+              ),
+            },
+            { label: "Consultation Scheduled", complete: consultationScheduled },
+          ].map((step, index, steps) => (
+            <li
+              key={step.label}
+              className={step.complete ? "is-complete" : ""}
+              aria-current={
+                !step.complete &&
+                (index === 0 || steps[index - 1].complete)
+                  ? "step"
+                  : undefined
+              }
+            >
+              <span className="lb-journey-step-number">
+                {step.complete ? "✓" : index + 1}
+              </span>
+              <span>{step.label}</span>
+            </li>
+          ))}
+        </ol>
+        {consultationScheduled &&
+          consultationRequests.some(
+            (request) =>
+              request.hospital_id === selectedHospitalId &&
+              request.status === "SCHEDULED" &&
+              request.response_source === "DEMO"
+          ) && (
+            <p className="lb-journey-demo-note">
+              Demo schedule only · not confirmed by the hospital.
+            </p>
+          )}
+      </section>
+
+      <section className="lb-price-lock-panel" aria-labelledby="price-lock-heading">
+        <div className="lb-price-lock-panel-heading">
+          <div>
+            <p>Price Lock</p>
+            <h2 id="price-lock-heading">
+              {selectedHospital?.name ?? "Select a hospital"}
+            </h2>
+            <span>{medicalCase.target_procedure}</span>
+          </div>
+          <label>
+            <span className="sr-only">Hospital selected for Price Lock</span>
+            <select
+              value={selectedHospitalId ?? ""}
+              onChange={(event) => {
+                onSelectHospital(event.target.value);
+                setLockError(null);
+                setLockSuccess(null);
+              }}
+            >
+              <option value="">Choose a hospital</option>
+              {HOSPITAL_DIRECTORY.map((hospital) => (
+                <option key={hospital.id} value={hospital.id}>
+                  {hospital.name} · {hospital.city}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {selectedQuote && hasConfirmedQuote ? (
+          <div className="lb-price-lock-details">
+            <div className="lb-price-lock-summary">
+              <span>
+                Hospital-confirmed quote · Ref {selectedQuote.confirmation_reference}
+              </span>
+              <strong>
+                {formatCurrency(quoteTotal(selectedQuote, "INR")!, "INR")}
+                <small>
+                  {" "}
+                  · {formatCurrency(quoteTotal(selectedQuote, "USD")!, "USD")}
+                </small>
+              </strong>
+            </div>
+            <p>
+              Valid until{" "}
+              {new Date(selectedQuote.valid_until!).toLocaleString()}
+              {selectedQuote.locked_at
+                ? ` · Locked ${new Date(selectedQuote.locked_at).toLocaleString()}`
+                : ""}
+            </p>
+            <div className="lb-price-lock-terms">
+              <div>
+                <strong>Includes</strong>
+                <p>{selectedQuote.inclusions.join("; ") || "Not provided"}</p>
+              </div>
+              <div>
+                <strong>Excludes</strong>
+                <p>{selectedQuote.exclusions.join("; ") || "Not provided"}</p>
+              </div>
+            </div>
+            {selectedQuote.additional_charges.length > 0 && (
+              <p>
+                Additional charges:{" "}
+                {selectedQuote.additional_charges
+                  .map(
+                    (charge) =>
+                      `${charge.label} (${formatCurrency(charge.amount_inr, "INR")} · ${formatCurrency(charge.amount_usd, "USD")})`
+                  )
+                  .join("; ")}
+              </p>
+            )}
+          </div>
+        ) : selectedHospital ? (
+          <p className="lb-price-lock-awaiting" role="status">
+            Awaiting Hospital Confirmation
+            {selectedQuote?.status === "EXPIRED"
+              ? " · Previous quote expired"
+              : selectedQuote?.status === "DECLINED"
+                ? " · Previous request was declined"
+                : ""}
+          </p>
+        ) : (
+          <p className="lb-price-lock-awaiting" role="status">
+            Choose a hospital to view its confirmed quote and Price Lock status.
+          </p>
+        )}
+        {selectedQuote?.status === "PRICE_LOCKED" ? (
+          <p className="lb-price-lock-status" role="status">
+            {lockSuccess ? `${lockSuccess} · ` : "Price Locked · Valid until "}
+            {selectedQuote.valid_until
+              ? new Date(selectedQuote.valid_until).toLocaleString()
+              : "date unavailable"}
+          </p>
+        ) : (
+          <div className="lb-price-lock-action">
+            {quoteIsCurrent && !selectedQuote?.surgeon_reviewed && (
+              <p>Awaiting clinician sign-off before Price Lock.</p>
+            )}
+            {lockError && <p className="lb-quote-error" role="alert">{lockError}</p>}
+            {lockSuccess && <p className="lb-quote-success" role="status">{lockSuccess}</p>}
+            <button
+              type="button"
+              className="lb-price-lock-button"
+              disabled={!canLockSelectedQuote || busy}
+              onClick={async () => {
+                if (!selectedQuote || !canLockSelectedQuote) return;
+                setLockError(null);
+                setLockSuccess(null);
+                try {
+                  await onLockQuote(selectedQuote.quote_id);
+                  setLockSuccess("Price locked successfully.");
+                } catch (reason) {
+                  setLockError(
+                    reason instanceof Error
+                      ? reason.message
+                      : "Price Lock could not be completed."
+                  );
+                }
+              }}
+            >
+              {busy ? "Locking..." : "Lock Confirmed Price"}
+            </button>
+          </div>
+        )}
+      </section>
+
       <div className="lb-discovery-controls">
         <label className="lb-hospital-search">
           <Search aria-hidden="true" />
@@ -317,10 +540,6 @@ export function HospitalDiscoveryTab({
             !quote ||
             quote.status === "DECLINED" ||
             quote.status === "EXPIRED";
-          const canLock =
-            quote?.status === "CONFIRMED" &&
-            quote.surgeon_reviewed &&
-            !quotes.some((item) => item.status === "PRICE_LOCKED");
           const indicativeInrRange = indicativeHospitalRange(
             hospital.id,
             medicalCase.target_procedure
@@ -471,18 +690,16 @@ export function HospitalDiscoveryTab({
                   <button
                     type="button"
                     className="lb-price-lock-button"
-                    disabled={!canLock || busy}
-                    title={
-                      canLock
-                        ? "Lock this confirmed hospital price"
-                        : "Available after hospital confirmation and clinician review"
-                    }
-                    onClick={() => {
-                      if (quote) void onLockQuote(quote.quote_id);
-                    }}
+                    disabled={busy}
+                    onClick={() => onSelectHospital(hospital.id)}
                   >
-                    Price Lock
+                    Review Price Lock
                   </button>
+                )}
+                {(!quote || !["CONFIRMED", "PRICE_LOCKED"].includes(quote.status)) && (
+                  <span className="lb-price-lock-note">
+                    Awaiting Hospital Confirmation
+                  </span>
                 )}
                 {quote?.status === "CONFIRMED" && !quote.surgeon_reviewed && (
                   <span className="lb-price-lock-note">
@@ -500,6 +717,65 @@ export function HospitalDiscoveryTab({
           </div>
         )}
       </div>
+
+      {consultationRequests.length > 0 && (
+        <section
+          className="lb-patient-consultation-status"
+          aria-label="Consultation request status"
+        >
+          <h2>Your consultation requests</h2>
+          <div>
+            {consultationRequests.map((request) => (
+              <article key={request.request_id}>
+                <div>
+                  <strong>
+                    {request.hospital_name} · {request.requested_procedure}
+                  </strong>
+                  <p>
+                    {request.doctor_name || "Doctor not specified"} · Preferred{" "}
+                    {new Date(request.preferred_at).toLocaleString()}
+                  </p>
+                  {request.meeting_at && (
+                    <p className="lb-patient-meeting-time">
+                      Meeting: {new Date(request.meeting_at).toLocaleString()}
+                    </p>
+                  )}
+                  {request.meeting_details && <p>{request.meeting_details}</p>}
+                  {request.status === "REQUESTED" && (
+                    <p className="lb-request-pending-note">
+                      Request saved · awaiting hospital response.
+                    </p>
+                  )}
+                  {request.response_note && <p>{request.response_note}</p>}
+                  {request.meeting_url && (
+                    <a
+                      href={request.meeting_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      View meeting details
+                    </a>
+                  )}
+                </div>
+                <span
+                  className={
+                    request.response_source === "DEMO"
+                      ? "is-demo"
+                      : "is-status"
+                  }
+                >
+                  {request.status === "REQUESTED"
+                    ? "Awaiting hospital response"
+                    : `${request.response_source === "DEMO" ? "Demo " : request.response_source === "HOSPITAL" ? "Hospital " : ""}${request.status === "CONFIRMED" ? "Scheduled" : request.status.charAt(0) + request.status.slice(1).toLowerCase()}`}
+                </span>
+                {request.response_source === "DEMO" && (
+                  <small>Simulated status · not an actual hospital confirmation</small>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       {lockedQuote && (
         <ConsultationWorkspace

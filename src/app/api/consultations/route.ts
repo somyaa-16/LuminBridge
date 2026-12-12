@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   appendAuditEntry,
+  getAuditIntegritySummary,
   getStore,
 } from "@/lib/demo-store";
 import {
@@ -15,6 +16,7 @@ import type {
   ConsultationAppointment,
   ConsultationAppointmentSlot,
   ConsultationMessage,
+  ConsultationRequest,
   ConsentGrant,
   HospitalConsultation,
 } from "@/lib/types";
@@ -330,11 +332,80 @@ export async function GET(request: Request) {
         403
       );
     }
-    return NextResponse.json({ consultations: results });
+    const accessibleRequests = store.consultationRequests.flatMap((request) => {
+      if (request.hospital_id !== configuredHospitalId) return [];
+      const grant = store.consentGrants.find(
+        (entry) =>
+          entry.grant_id === request.consent_grant_id &&
+          entry.case_id === request.case_id &&
+          entry.grantee_type === "HOSPITAL_CONSULTANT" &&
+          entry.grantee_id === configuredHospitalId &&
+          entry.status === "ACTIVE" &&
+          entry.allowed_scopes.includes(APPOINTMENT_SCOPE) &&
+          entry.allowed_scopes.includes("PATIENT_IDENTITY")
+      );
+      if (!grant) return [];
+      appendAuditEntry({
+        grant_id: grant.grant_id,
+        case_id: request.case_id,
+        actor_id: configuredHospitalId,
+        actor_role: "HOSPITAL_PROVIDER",
+        action: "PROVIDER_READ_CONSULTATION_REQUEST",
+        resource_id: request.request_id,
+      });
+      return [request];
+    });
+
+    return NextResponse.json({
+      consultations: results,
+      consultation_requests: accessibleRequests,
+    });
   }
 
   const caseId = search.get("case_id");
   const quoteId = search.get("quote_id");
+  if (caseId && !quoteId) {
+    const medicalCase = findMedicalCase(caseId);
+    if (!medicalCase) return failure("Case not found.", 404);
+    const requests = store.consultationRequests.filter(
+      (entry) => entry.case_id === caseId
+    );
+    if (requests.length === 0) {
+      appendAuditEntry({
+        grant_id: null,
+        case_id: caseId,
+        actor_id: medicalCase.patient_id,
+        actor_role: "PATIENT",
+        action: "PATIENT_READ_CONSULTATION_REQUESTS",
+        resource_id: caseId,
+      });
+    } else {
+      requests.forEach((request) => {
+        const grant = store.consentGrants.find(
+          (entry) =>
+            entry.grant_id === request.consent_grant_id &&
+            entry.case_id === caseId &&
+            entry.patient_id === medicalCase.patient_id &&
+            entry.status === "ACTIVE" &&
+            entry.allowed_scopes.includes(APPOINTMENT_SCOPE) &&
+            entry.allowed_scopes.includes("PATIENT_IDENTITY")
+        );
+        appendAuditEntry({
+          grant_id: grant?.grant_id ?? null,
+          case_id: caseId,
+          actor_id: medicalCase.patient_id,
+          actor_role: "PATIENT",
+          action: "PATIENT_READ_CONSULTATION_REQUEST",
+          resource_id: request.request_id,
+        });
+      });
+    }
+    return NextResponse.json({
+      requests,
+      auditLog: store.auditLog.filter((entry) => entry.case_id === caseId),
+      auditIntegrity: getAuditIntegritySummary(),
+    });
+  }
   if (!caseId || !quoteId) {
     return failure("case_id and quote_id are required.", 400);
   }
@@ -386,6 +457,321 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const store = getStore();
+
+    if (
+      body.action === "demo_update_consultation_request" ||
+      body.action === "provider_update_consultation_request"
+    ) {
+      const isDemoAction = body.action === "demo_update_consultation_request";
+      let actorId = "demo-simulation";
+      let actorRole = "DEMO_SIMULATION";
+      if (!isDemoAction) {
+        const hospitalId = getConsultationProviderHospitalId();
+        if (!hospitalId || !process.env.HOSPITAL_CONSULTATION_API_TOKEN) {
+          return failure("Hospital consultation access is not configured.", 503);
+        }
+        if (!hasConsultationProviderToken(request)) {
+          return failure("Hospital consultation authentication failed.", 401);
+        }
+        if (body.hospital_id !== hospitalId) {
+          return failure(
+            "This provider credential is not authorized for the requested hospital.",
+            403
+          );
+        }
+        actorId = hospitalId;
+        actorRole = "HOSPITAL_PROVIDER";
+      }
+
+      if (!nonEmptyString(body.request_id)) {
+        return failure("request_id is required.", 400);
+      }
+      if (
+        body.status !== "ACCEPTED" &&
+        body.status !== "REJECTED" &&
+        body.status !== "SCHEDULED"
+      ) {
+        return failure("Choose an accepted, rejected, or scheduled response.", 400);
+      }
+      const consultationRequest = store.consultationRequests.find(
+        (entry) => entry.request_id === body.request_id
+      );
+      if (!consultationRequest) {
+        return failure("Consultation request not found.", 404);
+      }
+      if (
+        !isDemoAction &&
+        consultationRequest.hospital_id !== actorId
+      ) {
+        return failure(
+          "This provider is not authorized for the selected hospital.",
+          403
+        );
+      }
+      const mayScheduleAcceptedRequest =
+        consultationRequest.status === "ACCEPTED" &&
+        body.status === "SCHEDULED";
+      if (
+        consultationRequest.status !== "REQUESTED" &&
+        !mayScheduleAcceptedRequest
+      ) {
+        return failure(
+          "Only pending requests, or accepted requests awaiting a meeting time, can be updated.",
+          409
+        );
+      }
+
+      const grant = store.consentGrants.find(
+        (entry) =>
+          entry.grant_id === consultationRequest.consent_grant_id &&
+          entry.case_id === consultationRequest.case_id &&
+          entry.grantee_type === "HOSPITAL_CONSULTANT" &&
+          entry.grantee_id === consultationRequest.hospital_id &&
+          entry.status === "ACTIVE" &&
+          entry.allowed_scopes.includes(APPOINTMENT_SCOPE) &&
+          entry.allowed_scopes.includes("PATIENT_IDENTITY")
+      );
+      if (!grant) {
+        appendAuditEntry({
+          grant_id: null,
+          case_id: consultationRequest.case_id,
+          actor_id: actorId,
+          actor_role: actorRole,
+          action: `DENIED_${isDemoAction ? "DEMO_" : ""}UPDATE_CONSULTATION_REQUEST`,
+          resource_id: consultationRequest.request_id,
+        });
+        return failure(
+          "The request cannot be updated because active consultation appointment consent is absent or revoked.",
+          403
+        );
+      }
+
+      const note =
+        body.response_note === undefined ? "" : body.response_note;
+      if (typeof note !== "string" || note.trim().length > 1000) {
+        return failure("Response note must be 1,000 characters or fewer.", 400);
+      }
+      const meetingDetails =
+        body.meeting_details === undefined ? "" : body.meeting_details;
+      if (
+        typeof meetingDetails !== "string" ||
+        meetingDetails.trim().length > 1000
+      ) {
+        return failure("Meeting details must be 1,000 characters or fewer.", 400);
+      }
+      const meetingAt =
+        body.status === "SCHEDULED" ? body.meeting_at : undefined;
+      if (
+        body.status === "SCHEDULED" &&
+        (!nonEmptyString(meetingAt) ||
+          !Number.isFinite(Date.parse(meetingAt)) ||
+          Date.parse(meetingAt) <= Date.now())
+      ) {
+        return failure("A scheduled consultation requires a future meeting date and time.", 400);
+      }
+      if (body.doctor_name !== undefined && body.doctor_name !== null) {
+        if (
+          !nonEmptyString(body.doctor_name) ||
+          body.doctor_name.trim().length > 150
+        ) {
+          return failure("Doctor name must be 150 characters or fewer.", 400);
+        }
+        consultationRequest.doctor_name = body.doctor_name.trim();
+      }
+      if (body.meeting_url !== undefined && body.meeting_url !== "") {
+        if (!nonEmptyString(body.meeting_url)) {
+          return failure("Meeting URL must be a valid HTTPS URL.", 400);
+        }
+        let meetingUrl: URL;
+        try {
+          meetingUrl = new URL(body.meeting_url);
+        } catch {
+          return failure("Meeting URL must be a valid HTTPS URL.", 400);
+        }
+        if (
+          meetingUrl.protocol !== "https:" ||
+          meetingUrl.username ||
+          meetingUrl.password
+        ) {
+          return failure("Meeting URL must be a valid HTTPS URL.", 400);
+        }
+        consultationRequest.meeting_url = meetingUrl.toString();
+      }
+
+      consultationRequest.status = body.status;
+      consultationRequest.response_source = isDemoAction ? "DEMO" : "HOSPITAL";
+      consultationRequest.response_note = note.trim() || null;
+      consultationRequest.meeting_at =
+        typeof meetingAt === "string"
+          ? new Date(meetingAt).toISOString()
+          : null;
+      consultationRequest.meeting_details =
+        meetingDetails.trim() || null;
+      appendAuditEntry({
+        grant_id: grant.grant_id,
+        case_id: consultationRequest.case_id,
+        actor_id: actorId,
+        actor_role: actorRole,
+        action: `${isDemoAction ? "DEMO_" : "HOSPITAL_"}${body.status}_CONSULTATION_REQUEST`,
+        resource_id: consultationRequest.request_id,
+      });
+      return NextResponse.json({
+        request: consultationRequest,
+        requests: store.consultationRequests.filter(
+          (entry) => entry.case_id === consultationRequest.case_id
+        ),
+        consentGrants: store.consentGrants.filter(
+          (entry) => entry.case_id === consultationRequest.case_id
+        ),
+        auditLog: store.auditLog.filter(
+          (entry) => entry.case_id === consultationRequest.case_id
+        ),
+        auditIntegrity: getAuditIntegritySummary(),
+      });
+    }
+
+    if (body.action === "request_consultation") {
+      if (
+        !nonEmptyString(body.case_id) ||
+        !nonEmptyString(body.hospital_id) ||
+        !nonEmptyString(body.preferred_at) ||
+        !nonEmptyString(body.reason) ||
+        body.consent_to_share_request !== true
+      ) {
+        return failure(
+          "case_id, hospital_id, a preferred date/time, a reason, and consent to share the request are required.",
+          400
+        );
+      }
+
+      const medicalCase = findMedicalCase(body.case_id.trim());
+      if (!medicalCase) return failure("Case not found.", 404);
+      const hospital = HOSPITAL_DIRECTORY.find(
+        (entry) => entry.id === body.hospital_id
+      );
+      if (!hospital) return failure("Selected hospital was not found.", 404);
+
+      const preferredAtTimestamp = Date.parse(body.preferred_at);
+      if (
+        !Number.isFinite(preferredAtTimestamp) ||
+        preferredAtTimestamp <= Date.now()
+      ) {
+        return failure("Preferred consultation time must be in the future.", 400);
+      }
+      const reason = body.reason.trim();
+      if (reason.length < 3 || reason.length > 1000) {
+        return failure("Consultation reason must be 3 to 1,000 characters.", 400);
+      }
+      const doctorName =
+        body.doctor_name === undefined || body.doctor_name === ""
+          ? null
+          : nonEmptyString(body.doctor_name) &&
+              body.doctor_name.trim().length <= 150
+            ? body.doctor_name.trim()
+            : null;
+      if (body.doctor_name && !doctorName) {
+        return failure("Doctor name must be 150 characters or fewer.", 400);
+      }
+
+      let linkedQuoteId: string | null = null;
+      if (body.quote_id !== undefined && body.quote_id !== "") {
+        if (!nonEmptyString(body.quote_id)) {
+          return failure("quote_id must be a non-empty string.", 400);
+        }
+        const quote = store.hospitalQuotes.find(
+          (entry) =>
+            entry.quote_id === body.quote_id &&
+            entry.case_id === medicalCase.case_id &&
+            entry.hospital_id === hospital.id
+        );
+        if (!quote) {
+          return failure(
+            "The selected quote must belong to this case and hospital.",
+            409
+          );
+        }
+        linkedQuoteId = quote.quote_id;
+      }
+
+      const now = new Date().toISOString();
+      let grant = store.consentGrants.find(
+        (entry) =>
+          entry.case_id === medicalCase.case_id &&
+          entry.patient_id === medicalCase.patient_id &&
+          entry.grantee_type === "HOSPITAL_CONSULTANT" &&
+          entry.grantee_id === hospital.id &&
+          entry.status === "ACTIVE" &&
+          entry.allowed_scopes.includes(APPOINTMENT_SCOPE) &&
+          entry.allowed_scopes.includes("PATIENT_IDENTITY")
+      );
+      if (!grant) {
+        grant = {
+          grant_id: `GRT-${randomUUID()}`,
+          patient_id: medicalCase.patient_id,
+          case_id: medicalCase.case_id,
+          grantee_type: "HOSPITAL_CONSULTANT",
+          grantee_id: hospital.id,
+          grantee_name: `${hospital.name} appointment team`,
+          allowed_scopes: [APPOINTMENT_SCOPE, "PATIENT_IDENTITY"],
+          status: "ACTIVE",
+          granted_at: now,
+          revoked_at: null,
+        };
+        store.consentGrants.unshift(grant);
+        appendAuditEntry({
+          grant_id: grant.grant_id,
+          case_id: medicalCase.case_id,
+          actor_id: medicalCase.patient_id,
+          actor_role: "PATIENT",
+          action: "GRANT_CONSULTATION_APPOINTMENT_CONSENT",
+          resource_id: `${grant.grant_id}:${APPOINTMENT_SCOPE}`,
+        });
+      }
+
+      const consultationRequest: ConsultationRequest = {
+        request_id: `CREQ-${randomUUID()}`,
+        case_id: medicalCase.case_id,
+        patient_alias: medicalCase.patient_alias,
+        patient_age_years: medicalCase.age_years,
+        quote_id: linkedQuoteId,
+        hospital_id: hospital.id,
+        hospital_name: hospital.name,
+        requested_procedure: medicalCase.target_procedure,
+        doctor_name: doctorName,
+        preferred_at: new Date(preferredAtTimestamp).toISOString(),
+        reason,
+        status: "REQUESTED",
+        requested_at: now,
+        response_note: null,
+        consent_grant_id: grant.grant_id,
+        response_source: null,
+        meeting_at: null,
+        meeting_details: null,
+        meeting_url: null,
+      };
+      store.consultationRequests.unshift(consultationRequest);
+      appendAuditEntry({
+        grant_id: grant.grant_id,
+        case_id: medicalCase.case_id,
+        actor_id: medicalCase.patient_id,
+        actor_role: "PATIENT",
+        action: "REQUEST_DOCTOR_CONSULTATION",
+        resource_id: consultationRequest.request_id,
+      });
+      return NextResponse.json({
+        request: consultationRequest,
+        requests: store.consultationRequests.filter(
+          (entry) => entry.case_id === medicalCase.case_id
+        ),
+        consentGrants: store.consentGrants.filter(
+          (entry) => entry.case_id === medicalCase.case_id
+        ),
+        auditLog: store.auditLog.filter(
+          (entry) => entry.case_id === medicalCase.case_id
+        ),
+        auditIntegrity: getAuditIntegritySummary(),
+      });
+    }
 
     if (body.action === "publish_slots") {
       const hospitalId = getConsultationProviderHospitalId();
