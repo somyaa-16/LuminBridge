@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import {
   Archive,
+  ArrowRight,
   BriefcaseMedical,
   ClipboardCheck,
   HeartPulse,
@@ -897,6 +898,16 @@ export function LuminBridgeApp() {
     );
   }
 
+  const activeTabIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.id === activeTab)
+  );
+  const currentTab = tabs[activeTabIndex];
+  const nextTab = tabs[(activeTabIndex + 1) % tabs.length];
+  const isLastTab = activeTabIndex === tabs.length - 1;
+  const nextStepLabel =
+    activeTab === "passport" ? "Compare Hospitals" : nextTab.label;
+
   return (
     <main className="lb-shell">
       <aside className="lb-rail">
@@ -953,6 +964,51 @@ export function LuminBridgeApp() {
         )}
 
         <div className="lb-page">
+          <nav className="lb-step-nav" aria-label="Journey navigation">
+            <div className="lb-step-nav-content">
+              <div className="lb-step-nav-copy">
+                <span>
+                  Step {activeTabIndex + 1} of {tabs.length}
+                </span>
+                <strong>{currentTab.label}</strong>
+                <p>
+                  {isLastTab
+                    ? "Review your case or return to the start."
+                    : `Next: ${nextStepLabel}`}
+                </p>
+              </div>
+              <div
+                className="lb-step-nav-progress"
+                role="progressbar"
+                aria-label="Journey progress"
+                aria-valuemin={1}
+                aria-valuemax={tabs.length}
+                aria-valuenow={activeTabIndex + 1}
+              >
+                {tabs.map((tab, index) => (
+                  <span
+                    key={tab.id}
+                    className={index <= activeTabIndex ? "is-complete" : ""}
+                  />
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab(nextTab.id)}
+              aria-label={
+                isLastTab
+                  ? "Back to Case Passport"
+                  : `Next: ${nextStepLabel}`
+              }
+            >
+              {isLastTab
+                ? "Back to Case Passport"
+                : `Next: ${nextStepLabel}`}
+              <ArrowRight aria-hidden="true" />
+            </button>
+          </nav>
+
           {activeTab === "passport" && (
             <CasePassportTab
               medicalCase={medicalCase}

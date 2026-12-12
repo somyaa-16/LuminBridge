@@ -15,6 +15,13 @@ import {
   HOSPITAL_CITIES,
   HOSPITAL_DIRECTORY,
 } from "@/lib/hospital-directory";
+import {
+  getOriginCountryId,
+  getProcedureArea,
+  INTERNATIONAL_HOSPITALS,
+  ORIGIN_COUNTRIES,
+  type OriginCountryId,
+} from "@/lib/international-hospital-directory";
 
 interface HospitalDiscoveryTabProps {
   medicalCase: MedicalCase;
@@ -32,7 +39,15 @@ interface HospitalDiscoveryTabProps {
 }
 
 function formatCurrency(value: number, currency: string): string {
-  return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
+  const localeByCurrency: Record<string, string> = {
+    AED: "en-AE",
+    AUD: "en-AU",
+    CAD: "en-CA",
+    GBP: "en-GB",
+    INR: "en-IN",
+    USD: "en-US",
+  };
+  return new Intl.NumberFormat(localeByCurrency[currency] ?? "en-US", {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
@@ -61,82 +76,39 @@ function latestQuoteFor(
   );
 }
 
-const ILLUSTRATIVE_ESTIMATES: Record<
-  string,
-  { india_inr: [number, number]; india_usd: [number, number]; united_states_usd: [number, number] }
-> = {
-  "Total Knee Replacement (TKA)": {
-    india_inr: [300_000, 650_000],
-    india_usd: [3_500, 7_500],
-    united_states_usd: [30_000, 60_000],
-  },
-  "Cardiac Bypass Surgery (CABG)": {
-    india_inr: [500_000, 1_000_000],
-    india_usd: [6_000, 12_000],
-    united_states_usd: [75_000, 200_000],
-  },
-  "Spinal Fusion / Microdiscectomy": {
-    india_inr: [250_000, 750_000],
-    india_usd: [3_000, 9_000],
-    united_states_usd: [20_000, 100_000],
-  },
-  "Total Hip Replacement (THR)": {
-    india_inr: [350_000, 750_000],
-    india_usd: [4_000, 9_000],
-    united_states_usd: [25_000, 60_000],
-  },
-  "Living Donor Liver Transplant": {
-    india_inr: [2_000_000, 4_000_000],
-    india_usd: [24_000, 48_000],
-    united_states_usd: [500_000, 1_000_000],
-  },
-  "Bilateral Femto-Laser Cataract Surgery": {
-    india_inr: [40_000, 150_000],
-    india_usd: [500, 1_800],
-    united_states_usd: [3_000, 7_000],
-  },
-};
+function originHospitalsFor(
+  countryId: OriginCountryId,
+  city: string,
+  procedure: string
+) {
+  const area = getProcedureArea(procedure);
+  return INTERNATIONAL_HOSPITALS.filter(
+    (hospital) =>
+      hospital.countryId === countryId &&
+      hospital.city === city &&
+      (!area || hospital.procedureAreas.includes(area))
+  );
+}
 
 type DisplayCurrency = "INR" | "USD";
 
-const HOSPITAL_PRICE_TIERS: Record<
-  string,
-  { lower: number; upper: number }
-> = {
-  "aiims-new-delhi": { lower: 0.76, upper: 0.88 },
-  "tata-memorial-mumbai": { lower: 0.78, upper: 0.92 },
-  "narayana-bengaluru": { lower: 0.82, upper: 0.96 },
-  "indraprastha-apollo": { lower: 1.08, upper: 1.24 },
-  "medanta-gurugram": { lower: 1.12, upper: 1.28 },
-  "kokilaben-mumbai": { lower: 1.12, upper: 1.30 },
-  "hinduja-mumbai": { lower: 1.12, upper: 1.30 },
-  "manipal-bengaluru": { lower: 1.05, upper: 1.20 },
-  "miot-chennai": { lower: 1.10, upper: 1.26 },
-  "mgm-chennai": { lower: 1.05, upper: 1.22 },
-};
-
-function indicativeHospitalRange(
-  hospitalId: string,
-  procedure: string
-): [number, number] | null {
-  const estimate = ILLUSTRATIVE_ESTIMATES[procedure];
-  if (!estimate) return null;
-
-  const tier = HOSPITAL_PRICE_TIERS[hospitalId] ?? {
-    lower: 0.98,
-    upper: 1.12,
-  };
-  return [
-    Math.round((estimate.india_inr[0] * tier.lower) / 1000) * 1000,
-    Math.round((estimate.india_inr[1] * tier.upper) / 1000) * 1000,
-  ];
+interface ExchangeRatesResponse {
+  result: string;
+  time_last_update_utc: string;
+  rates: Record<string, number>;
 }
 
-function formatRange(
-  range: [number, number],
-  currency: "INR" | "USD"
-): string {
-  return `${formatCurrency(range[0], currency)}–${formatCurrency(range[1], currency)}`;
+function isExchangeRatesResponse(
+  value: unknown
+): value is ExchangeRatesResponse {
+  if (typeof value !== "object" || value === null) return false;
+  const response = value as Partial<ExchangeRatesResponse>;
+  return (
+    response.result === "success" &&
+    typeof response.time_last_update_utc === "string" &&
+    typeof response.rates === "object" &&
+    response.rates !== null
+  );
 }
 
 function quoteTotal(
@@ -186,6 +158,69 @@ export function HospitalDiscoveryTab({
     message: string;
     caseNotFound: boolean;
   } | null>(null);
+  const [originCountryId, setOriginCountryId] = useState<OriginCountryId>(
+    () => getOriginCountryId(medicalCase.home_country)
+  );
+  const [originCity, setOriginCity] = useState(
+    ""
+  );
+  const [originHospitalId, setOriginHospitalId] = useState("");
+  const [comparisonIndiaIds, setComparisonIndiaIds] = useState<string[]>([]);
+  const [comparisonShown, setComparisonShown] = useState(false);
+  const [exchangeRates, setExchangeRates] = useState<Record<string, number> | null>(
+    null
+  );
+  const [exchangeRateUpdatedAt, setExchangeRateUpdatedAt] = useState<
+    string | null
+  >(null);
+  const [exchangeRateError, setExchangeRateError] = useState<string | null>(null);
+  const [exchangeRateLoading, setExchangeRateLoading] = useState(true);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadExchangeRates = async () => {
+      try {
+        const response = await fetch("https://open.er-api.com/v6/latest/INR", {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error("The currency conversion rate could not be loaded.");
+        }
+        const payload: unknown = await response.json();
+        if (!isExchangeRatesResponse(payload)) {
+          throw new Error("The currency conversion service returned invalid data.");
+        }
+        const currencies = ["AED", "AUD", "CAD", "GBP", "USD"];
+        const selectedRates = Object.fromEntries(
+          currencies.map((currency) => [currency, payload.rates[currency]])
+        );
+        if (
+          currencies.some(
+            (currency) =>
+              typeof selectedRates[currency] !== "number" ||
+              !Number.isFinite(selectedRates[currency]) ||
+              selectedRates[currency] <= 0
+          )
+        ) {
+          throw new Error("The currency conversion service returned incomplete rates.");
+        }
+        setExchangeRates(selectedRates);
+        setExchangeRateUpdatedAt(payload.time_last_update_utc);
+        setExchangeRateError(null);
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        setExchangeRateError(
+          reason instanceof Error
+            ? reason.message
+            : "The currency conversion rate could not be loaded."
+        );
+      } finally {
+        if (!controller.signal.aborted) setExchangeRateLoading(false);
+      }
+    };
+    void loadExchangeRates();
+    return () => controller.abort();
+  }, []);
 
   const condition =
     fields.find((field) => field.field_key === "medical_condition")
@@ -225,6 +260,66 @@ export function HospitalDiscoveryTab({
   const [lockError, setLockError] = useState<string | null>(null);
   const [lockSuccess, setLockSuccess] = useState<string | null>(null);
   const [showLockConfirmation, setShowLockConfirmation] = useState(false);
+  const originCountry =
+    ORIGIN_COUNTRIES.find((country) => country.id === originCountryId) ??
+    ORIGIN_COUNTRIES[0];
+  const availableOriginCities = originCountry.cities.filter(
+    (cityName) =>
+      originHospitalsFor(
+        originCountryId,
+        cityName,
+        medicalCase.target_procedure
+      ).length > 0
+  );
+  const originHospitals = originHospitalsFor(
+    originCountryId,
+    originCity,
+    medicalCase.target_procedure
+  );
+  const selectedOriginHospital =
+    originHospitals.find((hospital) => hospital.id === originHospitalId) ?? null;
+  const selectedIndiaComparisonHospitals = comparisonIndiaIds
+    .map((hospitalId) =>
+      HOSPITAL_DIRECTORY.find((hospital) => hospital.id === hospitalId)
+    )
+    .filter((hospital) => hospital !== undefined);
+  const originCurrencyRate = exchangeRates?.[originCountry.currency] ?? null;
+  const originSelectionComplete = Boolean(
+    originCity && selectedOriginHospital
+  );
+  const indiaSelectionComplete = comparisonIndiaIds.length > 0;
+  const comparisonReady =
+    originSelectionComplete &&
+    indiaSelectionComplete &&
+    Boolean(medicalCase.target_procedure.trim());
+  const toggleIndiaComparison = (hospitalId: string) => {
+    setComparisonIndiaIds((current) =>
+      current.includes(hospitalId)
+        ? current.filter((id) => id !== hospitalId)
+        : [...current, hospitalId]
+    );
+    setComparisonShown(false);
+  };
+  const requestHospitalQuote = async (hospitalId: string) => {
+    setSubmittingHospitalId(hospitalId);
+    setQuoteError(null);
+    setQuoteSuccess(null);
+    try {
+      await onRequestQuote(hospitalId);
+      setQuoteSuccess({ hospitalId });
+    } catch (reason) {
+      setQuoteError({
+        hospitalId,
+        message:
+          reason instanceof Error ? reason.message : "Hospital request failed.",
+        caseNotFound:
+          reason instanceof Error &&
+          reason.name === "CasePassportNotFoundError",
+      });
+    } finally {
+      setSubmittingHospitalId(null);
+    }
+  };
   const priceLockPanelRef = useRef<HTMLElement | null>(null);
   const lockDialogRef = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
@@ -233,8 +328,6 @@ export function HospitalDiscoveryTab({
     if (showLockConfirmation && !dialog.open) dialog.showModal();
     if (!showLockConfirmation && dialog.open) dialog.close();
   }, [showLockConfirmation]);
-  const illustrativeEstimate =
-    ILLUSTRATIVE_ESTIMATES[medicalCase.target_procedure] ?? null;
   const quoteRequested = selectedHospitalQuotes.length > 0;
   const consultationBooked = consultations.some(
     (consultation) =>
@@ -288,34 +381,9 @@ export function HospitalDiscoveryTab({
         </aside>
       </header>
 
-      <section className="lb-price-context" aria-label="Treatment cost comparison">
-        <div>
-          <span>India</span>
-          <strong>
-            {illustrativeEstimate
-              ? displayCurrency === "INR"
-                ? formatRange(illustrativeEstimate.india_inr, "INR")
-                : formatRange(illustrativeEstimate.india_usd, "USD")
-              : "Not available"}
-          </strong>
-          <p>Market-based indicative range</p>
-        </div>
-        <div>
-          <span>United States</span>
-          <strong>
-            {illustrativeEstimate
-              ? formatRange(illustrativeEstimate.united_states_usd, "USD")
-              : "Not available"}
-          </strong>
-        </div>
-        <div>
-          <span>Platform fee</span>
-          <strong>$450 USD</strong>
-          <p>Separate from hospital charges · $0 hospital commission.</p>
-        </div>
-      </section>
       <p className="lb-price-disclaimer">
-        Indicative Price – Subject to Hospital Confirmation
+        Indicative Price – Subject to Hospital Confirmation · $450 USD patient
+        platform fee · $0 hospital commission
       </p>
 
       <section className="lb-journey-tracker" aria-label="Patient journey">
@@ -565,7 +633,7 @@ export function HospitalDiscoveryTab({
           />
         </label>
         <label className="lb-city-filter">
-          <span>City</span>
+          <span>India city</span>
           <select
             value={city}
             onChange={(event) =>
@@ -604,7 +672,6 @@ export function HospitalDiscoveryTab({
       <div className="lb-directory-heading">
         <span>Hospital</span>
         <span>Treatment price</span>
-        <span>Your next step</span>
       </div>
 
       <div className="lb-hospital-list">
@@ -615,29 +682,19 @@ export function HospitalDiscoveryTab({
             ["CONFIRMED", "PRICE_LOCKED"].includes(quote.status) &&
             quote.hospital_amount_inr !== null &&
             quote.hospital_amount_usd !== null;
-          const canRequest =
-            !quote ||
-            quote.status === "DECLINED" ||
-            quote.status === "EXPIRED";
-          const indicativeInrRange = indicativeHospitalRange(
-            hospital.id,
-            medicalCase.target_procedure
-          );
-          const indicativeUsdRange = indicativeInrRange
-            ? ([
-                Math.round(indicativeInrRange[0] / 83 / 100) * 100,
-                Math.round(indicativeInrRange[1] / 83 / 100) * 100,
-              ] as [number, number])
-            : null;
-          const indicativeRange =
-            displayCurrency === "INR"
-              ? indicativeInrRange
-              : indicativeUsdRange;
-
           return (
             <article className="lb-hospital-row" key={hospital.id}>
               <div className="lb-hospital-identity">
                 <div>
+                  <label className="lb-compare-toggle">
+                    <input
+                      type="checkbox"
+                      checked={comparisonIndiaIds.includes(hospital.id)}
+                      disabled={!originSelectionComplete}
+                      onChange={() => toggleIndiaComparison(hospital.id)}
+                    />
+                    <span>Select to compare</span>
+                  </label>
                   <h2>{hospital.name}</h2>
                   <p>
                     <MapPin aria-hidden="true" />
@@ -667,6 +724,12 @@ export function HospitalDiscoveryTab({
                       )}
                     </strong>
                     <span>{statusLabel(quote)}</span>
+                    {quote.status === "CONFIRMED" &&
+                      !quote.surgeon_reviewed && (
+                        <span className="lb-price-lock-note">
+                          Awaiting clinician sign-off
+                        </span>
+                      )}
                     <details className="lb-quote-terms">
                       <summary>Price details</summary>
                       <p>
@@ -702,64 +765,344 @@ export function HospitalDiscoveryTab({
                       )}
                     </details>
                   </>
-                ) : indicativeRange ? (
-                  <>
-                    <strong>
-                      {formatRange(indicativeRange, displayCurrency)}
-                    </strong>
-                    <span>Indicative range · subject to confirmation</span>
-                    {quote ? <span>{statusLabel(quote)}</span> : null}
-                  </>
                 ) : (
                   <>
-                    <strong>Request Hospital</strong>
+                    <strong>Request a Quote</strong>
                     <span>
-                      {quote ? statusLabel(quote) : "Reliable range unavailable"}
+                      {quote
+                        ? statusLabel(quote)
+                        : "No verified hospital-specific price published"}
                     </span>
                   </>
                 )}
               </div>
 
-              <div className="lb-hospital-actions">
+            </article>
+          );
+        })}
+        {hospitals.length === 0 && (
+          <div className="lb-empty-directory">
+            <h2>No hospitals found</h2>
+            <p>Try a different city or specialty.</p>
+          </div>
+        )}
+      </div>
+
+      <section
+        className="lb-international-comparison"
+        aria-labelledby="international-comparison-heading"
+      >
+        <div className="lb-international-heading">
+          <div>
+            <p>International comparison</p>
+            <h2 id="international-comparison-heading">
+              Compare hospitals step by step
+            </h2>
+            <span>
+              Select a hospital in your home country and one or more hospitals
+              in India. The Case Passport treatment is used for both.
+            </span>
+          </div>
+          <p>
+            No hospital-specific price is estimated without a verifiable
+            source or a hospital-confirmed quote.
+          </p>
+        </div>
+
+        <section
+          className={`lb-comparison-step${originSelectionComplete ? " is-complete" : ""}`}
+          aria-labelledby="comparison-home-heading"
+        >
+          <div className="lb-comparison-step-heading">
+            <span>01</span>
+            <div>
+              <h3 id="comparison-home-heading">
+                Choose Your Home Country &amp; Hospital
+              </h3>
+              <p>Select the country, city, and hospital to compare against India.</p>
+            </div>
+            {originSelectionComplete && <strong>Selected</strong>}
+          </div>
+        <div className="lb-international-controls">
+          <label>
+            <span>Patient&apos;s country</span>
+            <select
+              value={originCountryId}
+              onChange={(event) => {
+                const nextCountry = ORIGIN_COUNTRIES.find(
+                  (country) => country.id === event.target.value
+                );
+                if (!nextCountry) return;
+                setOriginCountryId(nextCountry.id);
+                setOriginCity("");
+                setOriginHospitalId("");
+                setComparisonShown(false);
+              }}
+            >
+              {ORIGIN_COUNTRIES.map((country) => (
+                <option key={country.id} value={country.id}>
+                  {country.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>City</span>
+            <select
+              value={originCity}
+              disabled={availableOriginCities.length === 0}
+              onChange={(event) => {
+                const nextCity = event.target.value;
+                setOriginCity(nextCity);
+                setOriginHospitalId("");
+                setComparisonShown(false);
+              }}
+            >
+              <option value="">Select a city</option>
+              {availableOriginCities.map((cityName) => (
+                <option key={cityName} value={cityName}>
+                  {cityName}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Hospital</span>
+            <select
+              value={selectedOriginHospital?.id ?? ""}
+              disabled={!originCity || originHospitals.length === 0}
+              onChange={(event) => {
+                setOriginHospitalId(event.target.value);
+                setComparisonShown(false);
+              }}
+            >
+              <option value="">Select a hospital</option>
+              {originHospitals.map((hospital) => (
+                <option key={hospital.id} value={hospital.id}>
+                  {hospital.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        </section>
+
+        <section
+          className={`lb-comparison-step${indiaSelectionComplete ? " is-complete" : ""}`}
+          aria-labelledby="comparison-india-heading"
+        >
+          <div className="lb-comparison-step-heading">
+            <span>02</span>
+            <div>
+              <h3 id="comparison-india-heading">Choose an Indian Hospital</h3>
+              <p>
+                Use the India city filter and select one or more hospitals in
+                the directory above. Selections stay checked when you change
+                cities.
+              </p>
+            </div>
+            {indiaSelectionComplete && (
+              <strong>
+                {comparisonIndiaIds.length} selected
+              </strong>
+            )}
+          </div>
+          <p className="lb-comparison-step-note">
+            {city === "All cities"
+              ? "Choose an India city above, then select hospitals in the directory."
+              : `${city} selected · ${comparisonIndiaIds.length} hospital${comparisonIndiaIds.length === 1 ? "" : "s"} selected for comparison.`}
+          </p>
+        </section>
+
+        <section
+          className={`lb-comparison-step${comparisonShown ? " is-complete" : ""}`}
+          aria-labelledby="comparison-results-heading"
+        >
+          <div className="lb-comparison-step-heading">
+            <span>03</span>
+            <div>
+              <h3 id="comparison-results-heading">Compare Treatment Costs</h3>
+              <p>
+                Compare {medicalCase.target_procedure} using verified prices
+                where available.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="lb-compare-hospitals-button"
+            disabled={!comparisonReady}
+            onClick={() => setComparisonShown(true)}
+          >
+            Compare Hospitals
+          </button>
+          {!comparisonReady && (
+            <p className="lb-comparison-step-note">
+              Complete the home hospital and India hospital selections before
+              comparing.
+            </p>
+          )}
+        </section>
+
+        {comparisonShown && comparisonReady && (
+          <>
+          <div className="lb-comparison-cards">
+          {selectedOriginHospital ? (
+            <article className="lb-comparison-card">
+              <div className="lb-comparison-card-heading">
+                <span>{originCountry.name} · {originCountry.currency}</span>
+                <h3>{selectedOriginHospital.name}</h3>
+                <p>{selectedOriginHospital.city}</p>
+              </div>
+              <div className="lb-comparison-card-price">
+                <span>Hospital price</span>
+                <strong>Request a Quote</strong>
+                <p>
+                  No reliable public price for this hospital and treatment is
+                  available in the directory.
+                </p>
+              </div>
+              <a
+                className="lb-comparison-contact"
+                href={selectedOriginHospital.contactUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Request a Quote <ArrowUpRight aria-hidden="true" />
+              </a>
+              <a
+                className="lb-comparison-official-link"
+                href={selectedOriginHospital.officialUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Hospital website <ArrowUpRight aria-hidden="true" />
+              </a>
+              <small>
+                Opens the hospital&apos;s website; no request is submitted to the
+                hospital by LuminBridge.
+              </small>
+            </article>
+          ) : (
+            <article className="lb-comparison-card lb-comparison-empty">
+              <h3>No matching hospital listed</h3>
+              <p>
+                Try another city or contact a hospital directly to confirm
+                treatment availability.
+              </p>
+            </article>
+          )}
+
+          {selectedIndiaComparisonHospitals.map((hospital) => {
+            const quote = latestQuoteFor(quotes, hospital.id);
+            const hasConfirmedPrice =
+              quote?.requested_procedure === medicalCase.target_procedure &&
+              ["CONFIRMED", "PRICE_LOCKED"].includes(quote.status) &&
+              quote.hospital_amount_inr !== null &&
+              quote.hospital_amount_usd !== null;
+            const totalInr = hasConfirmedPrice
+              ? quoteTotal(quote, "INR")
+              : null;
+            const totalUsd = hasConfirmedPrice
+              ? quoteTotal(quote, "USD")
+              : null;
+            const convertedTotal =
+              hasConfirmedPrice && originCurrencyRate !== null && totalInr !== null
+                ? totalInr * originCurrencyRate
+                : null;
+            const canRequest =
+              !quote ||
+              quote.status === "DECLINED" ||
+              quote.status === "EXPIRED";
+
+            return (
+              <article className="lb-comparison-card" key={hospital.id}>
+                <div className="lb-comparison-card-heading">
+                  <span>India · INR</span>
+                  <h3>{hospital.name}</h3>
+                  <p>{hospital.locality} · {hospital.city}</p>
+                </div>
+                <div className="lb-comparison-card-price">
+                  <span>Hospital price</span>
+                  {hasConfirmedPrice ? (
+                    <>
+                      <strong>{formatCurrency(totalInr!, "INR")}</strong>
+                      <p>
+                        Confirmed quote: {formatCurrency(totalUsd!, "USD")}
+                      </p>
+                      {originCountry.currency !== "USD" &&
+                        convertedTotal !== null && (
+                          <p>
+                            Approx. {formatCurrency(
+                              convertedTotal,
+                              originCountry.currency
+                            )}{" "}
+                            in {originCountry.currency}
+                          </p>
+                        )}
+                      {originCountry.currency === "USD" && (
+                        <p>USD amount supplied with the confirmed quote.</p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <strong>Request a Quote</strong>
+                      <p>
+                        {quote
+                          ? statusLabel(quote)
+                          : "No verified hospital-specific price available here"}
+                      </p>
+                    </>
+                  )}
+                </div>
+                <a
+                  className="lb-comparison-official-link"
+                  href={hospital.officialUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Hospital website <ArrowUpRight aria-hidden="true" />
+                </a>
                 {canRequest ? (
                   <button
                     type="button"
-                    className="lb-request-quote-button"
+                    className="lb-request-quote-button lb-comparison-request-button"
                     disabled={busy || submittingHospitalId !== null}
-                    onClick={async () => {
-                      setSubmittingHospitalId(hospital.id);
-                      setQuoteError(null);
-                      setQuoteSuccess(null);
-                      try {
-                        await onRequestQuote(hospital.id);
-                        setQuoteSuccess({
-                          hospitalId: hospital.id,
-                        });
-                      } catch (reason) {
-                        setQuoteError({
-                          hospitalId: hospital.id,
-                          message:
-                            reason instanceof Error
-                              ? reason.message
-                              : "Hospital request failed.",
-                          caseNotFound:
-                            reason instanceof Error &&
-                            reason.name === "CasePassportNotFoundError",
-                        });
-                      } finally {
-                        setSubmittingHospitalId(null);
-                      }
-                    }}
+                    onClick={() => void requestHospitalQuote(hospital.id)}
                   >
                     {submittingHospitalId === hospital.id
                       ? "Sending Request..."
-                      : "Request Hospital"}
+                      : "Request a Quote from This Hospital"}
                   </button>
-                ) : null}
+                ) : (
+                  <p className="lb-comparison-quote-status" role="status">
+                    {statusLabel(quote)}
+                  </p>
+                )}
                 {quoteSuccess?.hospitalId === hospital.id && (
                   <p className="lb-quote-success" role="status">
-                    Hospital Request Saved · Awaiting Quote
+                    Quote Requested · Awaiting Hospital Confirmation
                   </p>
+                )}
+                {quote?.status === "CONFIRMED" && hasConfirmedPrice && (
+                  <button
+                    type="button"
+                    className="lb-price-lock-button lb-comparison-lock-button"
+                    disabled={busy}
+                    onClick={() => {
+                      onSelectHospital(hospital.id);
+                      setLockError(null);
+                      setLockSuccess(null);
+                      requestAnimationFrame(() =>
+                        priceLockPanelRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        })
+                      );
+                    }}
+                  >
+                    Lock Price
+                  </button>
                 )}
                 {quoteError?.hospitalId === hospital.id && (
                   <p className="lb-quote-error" role="alert">
@@ -776,49 +1119,77 @@ export function HospitalDiscoveryTab({
                       Create a Case Passport
                     </button>
                   )}
-                {quote?.status === "PRICE_LOCKED" ? (
-                  <span className="lb-locked-label">Price locked</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="lb-price-lock-button"
-                    disabled={busy}
-                    onClick={() => {
-                      onSelectHospital(hospital.id);
-                      setLockError(null);
-                      setLockSuccess(null);
-                      requestAnimationFrame(() =>
-                        priceLockPanelRef.current?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        })
-                      );
-                    }}
-                  >
-                    Review Price Lock
-                  </button>
-                )}
-                {(!quote || !["CONFIRMED", "PRICE_LOCKED"].includes(quote.status)) && (
-                  <span className="lb-price-lock-note">
-                    Awaiting Hospital Confirmation
-                  </span>
-                )}
-                {quote?.status === "CONFIRMED" && !quote.surgeon_reviewed && (
-                  <span className="lb-price-lock-note">
-                    Available after clinician review
-                  </span>
-                )}
-              </div>
+                <small>
+                  {hasConfirmedPrice
+                    ? "Confirmed by the hospital. Check inclusions, exclusions, and validity."
+                    : `The request uses your Case Passport treatment: ${medicalCase.target_procedure}.`}
+                </small>
+              </article>
+            );
+          })}
+          {selectedIndiaComparisonHospitals.length === 0 && (
+            <article className="lb-comparison-card lb-comparison-empty">
+              <h3>Select India hospitals to compare</h3>
+              <p>
+                Select one or more hospitals in the India hospital list above.
+              </p>
             </article>
-          );
-        })}
-        {hospitals.length === 0 && (
-          <div className="lb-empty-directory">
-            <h2>No hospitals found</h2>
-            <p>Try a different city or specialty.</p>
+          )}
+        </div>
+
+        <div className="lb-comparison-summary">
+          <div>
+            <strong>Potential savings</strong>
+            <p>
+              {selectedIndiaComparisonHospitals.some((hospital) => {
+                const quote = latestQuoteFor(quotes, hospital.id);
+                return (
+                  quote?.requested_procedure === medicalCase.target_procedure &&
+                  ["CONFIRMED", "PRICE_LOCKED"].includes(quote.status) &&
+                  quote.hospital_amount_inr !== null
+                );
+              })
+                ? `A verified ${originCountry.name} hospital price is still needed for a comparable savings estimate.`
+                : "Not available until comparable prices are confirmed by the origin-country hospital and an India hospital."}
+            </p>
           </div>
+          <div className="lb-fx-reference">
+            <strong>Currency conversion</strong>
+            {exchangeRateLoading ? (
+              <p role="status">Loading current reference rates…</p>
+            ) : exchangeRateError ? (
+              <p role="alert">{exchangeRateError}</p>
+            ) : originCurrencyRate !== null ? (
+              <>
+                <p>
+                  1 INR = {originCurrencyRate.toLocaleString("en", {
+                    maximumSignificantDigits: 6,
+                  })}{" "}
+                  {originCountry.currency}
+                  {exchangeRateUpdatedAt
+                    ? ` · Updated ${new Date(exchangeRateUpdatedAt).toLocaleDateString()}`
+                    : ""}
+                </p>
+                <a
+                  href="https://www.exchangerate-api.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ExchangeRate-API reference rate
+                </a>
+                <small>
+                  Conversion is for comparison only; provider fees and the
+                  hospital&apos;s settlement rate may differ.
+                </small>
+              </>
+            ) : (
+              <p>Reference rate is unavailable for {originCountry.currency}.</p>
+            )}
+          </div>
+        </div>
+          </>
         )}
-      </div>
+      </section>
 
       {consultationRequests.length > 0 && (
         <section
