@@ -77,8 +77,41 @@ export async function POST(request: Request) {
         );
       }
 
+      const requestedCaseId = body.case_id?.trim();
+      const existingCase = requestedCaseId
+        ? store.cases.find((entry) => entry.case_id === requestedCaseId)
+        : null;
+      if (existingCase) {
+        const samePatientAndTreatment =
+          existingCase.patient_alias ===
+            `${body.patient_name.trim()} (${body.home_country.trim()})` &&
+          existingCase.age_years === body.age_years &&
+          existingCase.sex_at_birth === body.sex_at_birth.trim() &&
+          existingCase.home_country === body.home_country.trim() &&
+          existingCase.target_procedure === body.target_procedure.trim();
+        if (!samePatientAndTreatment) {
+          return NextResponse.json(
+            {
+              error:
+                "This Case Passport ID is already linked to different patient or treatment details. Create a new Case Passport instead.",
+            },
+            { status: 409 }
+          );
+        }
+
+        return NextResponse.json({
+          medicalCase: existingCase,
+          cases: store.cases,
+          documents: store.documents,
+          fields: store.fields,
+          consentGrants: store.consentGrants,
+          auditLog: store.auditLog,
+          auditIntegrity: getAuditIntegritySummary(),
+        });
+      }
+
       const medicalCase = createUserCaseFromIntake({
-        case_id: body.case_id,
+        case_id: requestedCaseId,
         patient_name: body.patient_name,
         age_years: body.age_years,
         sex_at_birth: body.sex_at_birth,

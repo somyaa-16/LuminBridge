@@ -29,7 +29,7 @@ const INITIAL_MESSAGE: LumiMessage = {
   role: "lumi",
   text: "Hi, I'm Lumi. I can help with LuminBridge, hospital quotes, and next steps. I can't give medical advice.",
   suggestions: [
-    "How do I request a quote?",
+    "How do I contact a hospital about pricing?",
     "What does Price Lock mean?",
     "How do I contact a hospital?",
   ],
@@ -81,7 +81,7 @@ function replyFor(question: string): Omit<LumiMessage, "id" | "role"> {
     )
   ) {
     return {
-      text: "In Hospital Discovery, choose a hospital and select Request a Quote. Requests are saved here; a hospital receives one only when its connection is active. Confirmed prices are shown in INR and USD.",
+      text: "In Hospital Discovery, select a hospital and choose Request Hospital. This records a quote inquiry using your Case Passport treatment details. The hospital receives the request when its connection is active. Confirmed prices are shown in INR and USD.",
       actions: [{ label: "Compare hospitals", tab: "bids" }],
     };
   }
@@ -125,14 +125,14 @@ function replyFor(question: string): Omit<LumiMessage, "id" | "role"> {
       .filter((name, index, list) => list.indexOf(name) === index);
     const cityText = city ? ` in ${city}` : "";
     return {
-      text: `The directory includes ${names.join(", ")}${matches.length > names.length ? ", and more" : ""}${cityText}. A listing does not confirm treatment availability. Request a quote to ask a hospital about your case.`,
+      text: `The directory includes ${names.join(", ")}${matches.length > names.length ? ", and more" : ""}${cityText}. A listing does not confirm treatment availability. Use Request Hospital to record an inquiry using your Case Passport details and ask for a quote.`,
       actions: [{ label: "Browse hospitals", tab: "bids" }],
     };
   }
 
   if (/\b(process|steps|start|begin|passport|case|treatment)\b/i.test(normalized)) {
     return {
-      text: "Start with your Case Passport, then compare hospitals and request a quote. After hospital confirmation and clinician review, you can Price-Lock the quote. Consultation follows payment and your consent.",
+      text: "Start with your Case Passport, then compare hospitals and use Request Hospital to ask about your case. After hospital confirmation and clinician review, you can Price-Lock the quote. Consultation follows payment and your consent.",
       actions: [
         { label: "Open Case Passport", tab: "passport" },
         { label: "Compare hospitals", tab: "bids" },
@@ -198,7 +198,7 @@ export function LumiChatbot({ hasCase, onNavigate }: LumiChatbotProps) {
         {
           id: `message-${messageSequence.current}`,
           role: "lumi",
-          text: "Create your Case Passport first. After that, you can compare hospitals and request a quote.",
+          text: "Create your Case Passport first. After that, compare hospitals and use Request Hospital to ask about your case.",
           actions: [{ label: "Open Case Passport", tab: "passport" }],
         },
       ]);

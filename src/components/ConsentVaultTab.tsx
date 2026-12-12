@@ -38,7 +38,7 @@ const ACTION_LABELS: Record<string, string> = {
   CREATE_CASE_PASSPORT: "Case Passport created",
   REVOKE_CONSENT: "Access turned off",
   GRANT_CONSENT: "Access restored",
-  REQUEST_HOSPITAL_QUOTE: "Quote requested",
+  REQUEST_HOSPITAL_QUOTE: "Hospital quote request saved",
   REQUEST_DOCTOR_CONSULTATION: "Doctor consultation requested",
   GRANT_CONSULTATION_APPOINTMENT_CONSENT: "Consultation request sharing enabled",
   DEMO_ACCEPTED_CONSULTATION_REQUEST: "Demo consultation request accepted",

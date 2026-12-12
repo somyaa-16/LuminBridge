@@ -100,9 +100,11 @@ export function createUserCaseFromIntake(params: {
   clinical_notes?: string;
 }): MedicalCase {
   const store = getStore();
-  const shortNum = Math.floor(100 + Math.random() * 899);
-  const caseId = params.case_id ?? `CASE-2026-${shortNum}`;
-  const patientId = params.patient_id ?? `pat-${Date.now()}`;
+  const recordId = randomUUID().toUpperCase();
+  const caseId =
+    params.case_id ??
+    `CASE-${new Date().getFullYear()}-${recordId}`;
+  const patientId = params.patient_id ?? randomUUID();
 
   const newCase: MedicalCase = {
     case_id: caseId,
@@ -121,7 +123,7 @@ export function createUserCaseFromIntake(params: {
 
   store.cases.unshift(newCase);
 
-  const docId = `DOC-${shortNum}-INTAKE`;
+  const docId = `DOC-${recordId}-INTAKE`;
   const reportTitle = "Patient-provided case details";
   const reportedAllergies = params.allergies.trim() || "Not provided";
   const reportedHistory = params.comorbidities.trim() || "Not provided";
@@ -131,32 +133,32 @@ export function createUserCaseFromIntake(params: {
     {
       text: `Patient: ${params.patient_name} | Age/Sex: ${params.age_years}Y ${params.sex_at_birth} | Country: ${params.home_country}`,
       box_2d: [90, 90, 160, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-PROC`,
+      highlight_key: `FLD-${recordId}-PROC`,
     },
     {
       text: `Target Procedure: ${params.target_procedure}`,
       box_2d: [200, 90, 275, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-PROC`,
+      highlight_key: `FLD-${recordId}-PROC`,
     },
     {
       text: `Condition as entered: ${params.medical_condition || "Not provided"}`,
       box_2d: [290, 90, 365, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-CONDITION`,
+      highlight_key: `FLD-${recordId}-CONDITION`,
     },
     {
       text: `Allergies as entered: ${reportedAllergies}`,
       box_2d: [320, 90, 405, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-ALLERGY`,
+      highlight_key: `FLD-${recordId}-ALLERGY`,
     },
     {
       text: `Medical history as entered: ${reportedHistory}`,
       box_2d: [445, 90, 530, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-COND`,
+      highlight_key: `FLD-${recordId}-COND`,
     },
     {
       text: `Medications as entered: ${reportedMedications}`,
       box_2d: [570, 90, 650, 900] as [number, number, number, number],
-      highlight_key: `FLD-${shortNum}-MEDS`,
+      highlight_key: `FLD-${recordId}-MEDS`,
     },
   ];
 
@@ -164,7 +166,7 @@ export function createUserCaseFromIntake(params: {
     lines.push({
       text: `Report details as entered: ${params.clinical_notes.trim().slice(0, 180)}`,
       box_2d: [690, 90, 790, 900],
-      highlight_key: `FLD-${shortNum}-NOTES`,
+      highlight_key: `FLD-${recordId}-NOTES`,
     });
   }
 
@@ -191,7 +193,7 @@ export function createUserCaseFromIntake(params: {
   const now = new Date().toISOString();
   const createdFields: PassportField[] = [
     {
-      field_id: `FLD-${shortNum}-PROC`,
+      field_id: `FLD-${recordId}-PROC`,
       case_id: caseId,
       field_key: "target_procedure",
       label: "Requested Procedure & Demographics",
@@ -207,7 +209,7 @@ export function createUserCaseFromIntake(params: {
       verified_at: now,
     },
     {
-      field_id: `FLD-${shortNum}-CONDITION`,
+      field_id: `FLD-${recordId}-CONDITION`,
       case_id: caseId,
       field_key: "medical_condition",
       label: "Medical Condition",
@@ -222,7 +224,7 @@ export function createUserCaseFromIntake(params: {
       verified_at: null,
     },
     {
-      field_id: `FLD-${shortNum}-ALLERGY`,
+      field_id: `FLD-${recordId}-ALLERGY`,
       case_id: caseId,
       field_key: "allergies",
       label: "Reported Allergies",
@@ -237,7 +239,7 @@ export function createUserCaseFromIntake(params: {
       verified_at: null,
     },
     {
-      field_id: `FLD-${shortNum}-COND`,
+      field_id: `FLD-${recordId}-COND`,
       case_id: caseId,
       field_key: "comorbidities",
       label: "Pre-Existing Medical Conditions",
@@ -252,7 +254,7 @@ export function createUserCaseFromIntake(params: {
       verified_at: null,
     },
     {
-      field_id: `FLD-${shortNum}-MEDS`,
+      field_id: `FLD-${recordId}-MEDS`,
       case_id: caseId,
       field_key: "medications",
       label: "Active Medications",
@@ -270,7 +272,7 @@ export function createUserCaseFromIntake(params: {
 
   if (params.clinical_notes?.trim()) {
     createdFields.push({
-      field_id: `FLD-${shortNum}-NOTES`,
+      field_id: `FLD-${recordId}-NOTES`,
       case_id: caseId,
       field_key: "uploaded_clinical_note",
       label: "Patient-entered report details",
@@ -291,7 +293,7 @@ export function createUserCaseFromIntake(params: {
   // Create default granular consent grants for this user's case
   store.consentGrants.push(
     {
-      grant_id: `GRT-${shortNum}-BIDDING`,
+      grant_id: `GRT-${recordId}-BIDDING`,
       patient_id: patientId,
       case_id: caseId,
       grantee_type: "BIDDING_TEAM",
@@ -303,7 +305,7 @@ export function createUserCaseFromIntake(params: {
       revoked_at: null,
     },
     {
-      grant_id: `GRT-${shortNum}-SURGEON`,
+      grant_id: `GRT-${recordId}-SURGEON`,
       patient_id: patientId,
       case_id: caseId,
       grantee_type: "TREATING_SURGEON",
@@ -315,7 +317,7 @@ export function createUserCaseFromIntake(params: {
       revoked_at: null,
     },
     {
-      grant_id: `GRT-${shortNum}-PCP`,
+      grant_id: `GRT-${recordId}-PCP`,
       patient_id: patientId,
       case_id: caseId,
       grantee_type: "LOCAL_PCP",
@@ -330,7 +332,7 @@ export function createUserCaseFromIntake(params: {
 
   // Generate quotes from top Indian hospitals for the requested procedure
   appendAuditEntry({
-    grant_id: `GRT-${shortNum}-BIDDING`,
+    grant_id: `GRT-${recordId}-BIDDING`,
     case_id: caseId,
     actor_id: patientId,
     actor_role: "PATIENT",

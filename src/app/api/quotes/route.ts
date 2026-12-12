@@ -165,7 +165,12 @@ export async function GET(request: Request) {
   if (!caseId) return jsonFailure("case_id is required", 400);
 
   const medicalCase = store.cases.find((entry) => entry.case_id === caseId);
-  if (!medicalCase) return jsonFailure("Case not found", 404);
+  if (!medicalCase) {
+    return jsonFailure(
+      "Your Case Passport could not be found. Return to Case Passport to restore or create it before viewing quotes.",
+      404
+    );
+  }
 
   const quotes = store.hospitalQuotes.filter((quote) => quote.case_id === caseId);
   quotes.forEach(expireIfPast);
@@ -195,13 +200,20 @@ export async function POST(request: Request) {
         return jsonFailure("case_id and hospital_id are required", 400);
       }
 
+      const caseId = body.case_id.trim();
+      const hospitalId = body.hospital_id.trim();
       const medicalCase = store.cases.find(
-        (entry) => entry.case_id === body.case_id
+        (entry) => entry.case_id === caseId
       );
-      if (!medicalCase) return jsonFailure("Case not found", 404);
+      if (!medicalCase) {
+        return jsonFailure(
+          "Your Case Passport could not be found. Restore or create it before requesting a quote.",
+          404
+        );
+      }
 
       const hospital = HOSPITAL_DIRECTORY.find(
-        (entry) => entry.id === body.hospital_id
+        (entry) => entry.id === hospitalId
       );
       if (!hospital) return jsonFailure("Hospital not found", 404);
 
@@ -215,7 +227,7 @@ export async function POST(request: Request) {
       });
       if (!consent.allowed) {
         return jsonFailure(
-          "Quote request blocked: active anonymized bidding consent is required.",
+          "Hospital request blocked: active anonymized bidding consent is required.",
           403
         );
       }
@@ -235,10 +247,17 @@ export async function POST(request: Request) {
           ["REQUESTED", "CONFIRMED", "PRICE_LOCKED"].includes(quote.status)
       );
       if (currentRequest) {
-        return NextResponse.json(
-          { error: "A quote request for this hospital is already active." },
-          { status: 409 }
-        );
+        return NextResponse.json({
+          quote: currentRequest,
+          quotes: store.hospitalQuotes.filter(
+            (entry) => entry.case_id === medicalCase.case_id
+          ),
+          already_requested: true,
+          auditLog: store.auditLog.filter(
+            (entry) => entry.case_id === medicalCase.case_id
+          ),
+          auditIntegrity: getAuditIntegritySummary(),
+        });
       }
 
       const quote: HospitalQuoteRequest = {
@@ -266,11 +285,23 @@ export async function POST(request: Request) {
         platform_facilitation_fee_usd: 450,
       };
       store.hospitalQuotes.unshift(quote);
+      appendAuditEntry({
+        grant_id: consent.grant?.grant_id ?? null,
+        case_id: medicalCase.case_id,
+        actor_id: medicalCase.patient_id,
+        actor_role: "PATIENT",
+        action: "CREATE_HOSPITAL_QUOTE_REQUEST",
+        resource_id: quote.quote_id,
+      });
       return NextResponse.json({
         quote,
         quotes: store.hospitalQuotes.filter(
           (entry) => entry.case_id === medicalCase.case_id
         ),
+        auditLog: store.auditLog.filter(
+          (entry) => entry.case_id === medicalCase.case_id
+        ),
+        auditIntegrity: getAuditIntegritySummary(),
       });
     }
 
@@ -308,7 +339,12 @@ export async function POST(request: Request) {
       const medicalCase = store.cases.find(
         (entry) => entry.case_id === quote.case_id
       );
-      if (!medicalCase) return jsonFailure("Case not found", 404);
+      if (!medicalCase) {
+        return jsonFailure(
+          "The Case Passport linked to this quote is no longer available.",
+          404
+        );
+      }
 
       const consent = verifyActiveConsent({
         case_id: quote.case_id,
@@ -464,13 +500,26 @@ export async function POST(request: Request) {
     }
 
     if (body.action === "lock_quote") {
-      if (!isNonEmptyString(body.quote_id)) {
-        return jsonFailure("quote_id is required", 400);
+      if (!isNonEmptyString(body.case_id) || !isNonEmptyString(body.quote_id)) {
+        return jsonFailure("case_id and quote_id are required", 400);
+      }
+      const caseId = body.case_id.trim();
+      const quoteId = body.quote_id.trim();
+      if (!store.cases.some((entry) => entry.case_id === caseId)) {
+        return jsonFailure(
+          "The Case Passport linked to this Price Lock is no longer available.",
+          404
+        );
       }
       const quote = store.hospitalQuotes.find(
-        (entry) => entry.quote_id === body.quote_id
+        (entry) => entry.quote_id === quoteId && entry.case_id === caseId
       );
-      if (!quote) return jsonFailure("Quote request not found", 404);
+      if (!quote) {
+        return jsonFailure(
+          "This quote does not belong to the selected Case Passport.",
+          404
+        );
+      }
       expireIfPast(quote);
       if (quote.status !== "CONFIRMED" || !quote.valid_until) {
         return jsonFailure("Only a current hospital-confirmed quote can be Price-Locked.", 409);

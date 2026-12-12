@@ -846,6 +846,7 @@ button:active:not(:disabled) {
   padding: 22px;
   border: 1px solid var(--border-hairline);
   background: #ffffff;
+  scroll-margin-top: 24px;
 }
 
 .lb-price-lock-panel-heading,
@@ -961,6 +962,61 @@ button:active:not(:disabled) {
 
 .lb-price-lock-action .lb-price-lock-button {
   min-width: 200px;
+}
+
+.lb-lock-confirmation {
+  width: min(100% - 32px, 520px);
+  max-width: 520px;
+  padding: 24px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+  color: var(--foreground);
+}
+
+.lb-lock-confirmation::backdrop {
+  background: rgba(9, 20, 15, 0.55);
+}
+
+.lb-lock-confirmation h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 500;
+}
+
+.lb-lock-confirmation p {
+  margin: 14px 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.lb-lock-confirmation-amount {
+  display: block;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.lb-lock-confirmation > div:last-child {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.lb-lock-cancel-button {
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.lb-lock-confirmation button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .lb-discovery-controls {

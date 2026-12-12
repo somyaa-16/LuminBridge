@@ -441,7 +441,11 @@ export function SurgeonPortalTab({
             <p className="mt-1 text-xs text-[#525855]">
               Treatment: {medicalCase.target_procedure}
               {requestQuote
-                ? ` · Quote ${requestQuote.status.toLowerCase()}`
+                ? ` · ${
+                    requestQuote.status === "REQUESTED"
+                      ? "Hospital request saved · quote pending"
+                      : `Quote ${requestQuote.status.toLowerCase()}`
+                  }`
                 : ""}
             </p>
           </div>

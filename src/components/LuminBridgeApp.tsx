@@ -56,6 +56,23 @@ type ConsentResponse = {
   };
 };
 
+class ApiResponseError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiResponseError";
+  }
+}
+
+class CasePassportNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CasePassportNotFoundError";
+  }
+}
+
 function forCase<T extends { case_id: string }>(
   entries: T[] | undefined,
   caseId: string
@@ -139,7 +156,9 @@ export function LuminBridgeApp() {
                   entry.case_id === savedIntake.case_id) ||
                 (entry.patient_alias ===
                   `${savedIntake?.patient_name} (${savedIntake?.home_country})` &&
-                  entry.target_procedure === savedIntake?.target_procedure)
+                  entry.target_procedure === savedIntake?.target_procedure &&
+                  entry.age_years === savedIntake?.age_years &&
+                  entry.sex_at_birth === savedIntake?.sex_at_birth)
             ) ?? null
           : null;
 
@@ -181,10 +200,28 @@ export function LuminBridgeApp() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               action: "create_case",
-              ...savedIntake,
+              case_id: savedIntake.case_id,
+              patient_name: savedIntake.patient_name,
+              age_years: savedIntake.age_years,
+              sex_at_birth: savedIntake.sex_at_birth,
+              home_country: savedIntake.home_country,
+              target_procedure: savedIntake.target_procedure,
+              medical_condition: savedIntake.medical_condition,
+              comorbidities: savedIntake.medical_history,
+              medications: savedIntake.medications,
+              allergies: savedIntake.allergies,
+              clinical_notes: savedIntake.clinical_notes,
             }),
           })
-            .then((response) => response.json())
+            .then(async (response) => {
+              const restored = await response.json();
+              if (!response.ok) {
+                throw new Error(
+                  restored.error || "Unable to restore the saved Case Passport."
+                );
+              }
+              return restored;
+            })
             .then((restored) => {
               if (!cancelled && restored?.medicalCase) {
                 const caseId = restored.medicalCase.case_id;
@@ -390,7 +427,10 @@ export function LuminBridgeApp() {
       const response = await fetch(url, request);
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Action could not be completed");
+        throw new ApiResponseError(
+          data.error || "Action could not be completed",
+          response.status
+        );
       }
       if (data.medicalCase) setMedicalCase(data.medicalCase);
       if (data.case) setMedicalCase(data.case);
@@ -562,21 +602,153 @@ export function LuminBridgeApp() {
     }
   };
 
-  const handleQuoteRequest = async (hospitalId: string) => {
-    if (!medicalCase) return;
-    setSelectedHospitalId(hospitalId);
-    await runAction("/api/quotes", {
-      action: "request_quote",
-      case_id: medicalCase.case_id,
-      hospital_id: hospitalId,
+  const restoreSavedCase = async (caseId: string): Promise<boolean> => {
+    const saved = window.localStorage.getItem("luminbridge-intake");
+    if (!saved) return false;
+
+    let savedIntake: SavedIntake;
+    try {
+      savedIntake = JSON.parse(saved) as SavedIntake;
+    } catch {
+      return false;
+    }
+
+    if (
+      !savedIntake.patient_name?.trim() ||
+      !Number.isInteger(savedIntake.age_years) ||
+      !savedIntake.sex_at_birth?.trim() ||
+      !savedIntake.home_country?.trim() ||
+      !savedIntake.target_procedure?.trim() ||
+      !savedIntake.medical_condition?.trim()
+    ) {
+      return false;
+    }
+
+    const matchesCurrentCase =
+      savedIntake.case_id === caseId ||
+      (!savedIntake.case_id &&
+        `${savedIntake.patient_name} (${savedIntake.home_country})` ===
+          medicalCase?.patient_alias &&
+        savedIntake.target_procedure === medicalCase?.target_procedure &&
+        savedIntake.age_years === medicalCase?.age_years &&
+        savedIntake.sex_at_birth === medicalCase?.sex_at_birth);
+    if (!matchesCurrentCase) {
+      return false;
+    }
+
+    const response = await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "create_case",
+        case_id: caseId,
+        patient_name: savedIntake.patient_name,
+        age_years: savedIntake.age_years,
+        sex_at_birth: savedIntake.sex_at_birth,
+        home_country: savedIntake.home_country,
+        target_procedure: savedIntake.target_procedure,
+        medical_condition: savedIntake.medical_condition,
+        comorbidities: savedIntake.medical_history,
+        medications: savedIntake.medications,
+        allergies: savedIntake.allergies,
+        clinical_notes: savedIntake.clinical_notes,
+      }),
     });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to restore the Case Passport.");
+    }
+    if (data.medicalCase?.case_id !== caseId) {
+      throw new Error("The restored Case Passport did not match this request.");
+    }
+
+    setMedicalCase(data.medicalCase);
+    setDocuments(forCase(data.documents, caseId));
+    setFields(forCase(data.fields, caseId));
+    setConsentGrants(forCase(data.consentGrants, caseId));
+    setAuditLog(forCase(data.auditLog, caseId));
+    setAuditIntegrity(data.auditIntegrity ?? auditIntegrity);
+    window.localStorage.setItem(
+      "luminbridge-intake",
+      JSON.stringify({ ...savedIntake, case_id: caseId })
+    );
+    return true;
+  };
+
+  const handleQuoteRequest = async (hospitalId: string) => {
+    if (!medicalCase) {
+      throw new CasePassportNotFoundError(
+        "Create a Case Passport before requesting a hospital quote."
+      );
+    }
+
+    setSelectedHospitalId(hospitalId);
+    const requestQuote = () =>
+      runAction("/api/quotes", {
+        action: "request_quote",
+        case_id: medicalCase.case_id,
+        hospital_id: hospitalId,
+      });
+
+    try {
+      await requestQuote();
+    } catch (reason) {
+      if (
+        !(reason instanceof ApiResponseError) ||
+        reason.status !== 404 ||
+        !/case passport|case not found/i.test(reason.message)
+      ) {
+        throw reason;
+      }
+
+      try {
+        if (await restoreSavedCase(medicalCase.case_id)) {
+          await requestQuote();
+          return;
+        }
+      } catch (restoreError) {
+        throw new CasePassportNotFoundError(
+          restoreError instanceof Error
+            ? restoreError.message
+            : "Your Case Passport could not be restored."
+        );
+      }
+
+      throw new CasePassportNotFoundError(
+        "Your Case Passport could not be found. Create a new Case Passport before requesting a quote."
+      );
+    }
+  };
+
+  const handleStartNewCase = () => {
+    setMedicalCase(null);
+    setDocuments([]);
+    setFields([]);
+    setConsentGrants([]);
+    setAuditLog([]);
+    setHospitalQuotes([]);
+    setSelectedHospitalId(null);
+    setConsultationRequests([]);
+    setConsultations([]);
+    setConsultationSlots([]);
+    setActiveTab("passport");
+    setError(null);
   };
 
   const handleQuoteLock = async (quoteId: string) => {
+    if (!medicalCase) {
+      throw new CasePassportNotFoundError(
+        "Create a Case Passport before locking a hospital quote."
+      );
+    }
     const quote = hospitalQuotes.find((entry) => entry.quote_id === quoteId);
-    if (quote) setSelectedHospitalId(quote.hospital_id);
+    if (!quote || quote.case_id !== medicalCase.case_id) {
+      throw new Error("The selected quote is not linked to this Case Passport.");
+    }
+    setSelectedHospitalId(quote.hospital_id);
     await runAction("/api/quotes", {
       action: "lock_quote",
+      case_id: medicalCase.case_id,
       quote_id: quoteId,
     });
   };
@@ -804,6 +976,7 @@ export function LuminBridgeApp() {
               busy={busy}
               onRequestQuote={handleQuoteRequest}
               onLockQuote={handleQuoteLock}
+              onCreateCase={handleStartNewCase}
             />
           )}
           {activeTab === "care" && (

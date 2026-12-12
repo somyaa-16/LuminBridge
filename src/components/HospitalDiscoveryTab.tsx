@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, MapPin, Search } from "lucide-react";
 import type {
   HospitalQuoteRequest,
@@ -28,6 +28,7 @@ interface HospitalDiscoveryTabProps {
   busy: boolean;
   onRequestQuote: (hospitalId: string) => Promise<void>;
   onLockQuote: (quoteId: string) => Promise<void>;
+  onCreateCase: () => void;
 }
 
 function formatCurrency(value: number, currency: string): string {
@@ -39,7 +40,7 @@ function formatCurrency(value: number, currency: string): string {
 }
 
 function statusLabel(quote: HospitalQuoteRequest) {
-  if (quote.status === "REQUESTED") return "Quote Requested";
+  if (quote.status === "REQUESTED") return "Hospital Request Saved";
   if (quote.status === "CONFIRMED") return "Hospital confirmed";
   if (quote.status === "PRICE_LOCKED") return "Price locked";
   if (quote.status === "DECLINED") return "No quote provided";
@@ -167,6 +168,7 @@ export function HospitalDiscoveryTab({
   busy,
   onRequestQuote,
   onLockQuote,
+  onCreateCase,
 }: HospitalDiscoveryTabProps) {
   const [city, setCity] = useState<(typeof HOSPITAL_CITIES)[number]>(
     "All cities"
@@ -182,6 +184,7 @@ export function HospitalDiscoveryTab({
   const [quoteError, setQuoteError] = useState<{
     hospitalId: string;
     message: string;
+    caseNotFound: boolean;
   } | null>(null);
 
   const condition =
@@ -221,6 +224,15 @@ export function HospitalDiscoveryTab({
     !quotes.some((quote) => quote.status === "PRICE_LOCKED");
   const [lockError, setLockError] = useState<string | null>(null);
   const [lockSuccess, setLockSuccess] = useState<string | null>(null);
+  const [showLockConfirmation, setShowLockConfirmation] = useState(false);
+  const priceLockPanelRef = useRef<HTMLElement | null>(null);
+  const lockDialogRef = useRef<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    const dialog = lockDialogRef.current;
+    if (!dialog) return;
+    if (showLockConfirmation && !dialog.open) dialog.showModal();
+    if (!showLockConfirmation && dialog.open) dialog.close();
+  }, [showLockConfirmation]);
   const illustrativeEstimate =
     ILLUSTRATIVE_ESTIMATES[medicalCase.target_procedure] ?? null;
   const quoteRequested = selectedHospitalQuotes.length > 0;
@@ -311,7 +323,7 @@ export function HospitalDiscoveryTab({
         <ol>
           {[
             { label: "Hospital Selected", complete: Boolean(selectedHospitalId) },
-            { label: "Quote Requested", complete: quoteRequested },
+            { label: "Hospital Request Saved", complete: quoteRequested },
             {
               label: "Price Locked",
               complete: selectedHospitalQuotes.some(
@@ -350,7 +362,12 @@ export function HospitalDiscoveryTab({
           )}
       </section>
 
-      <section className="lb-price-lock-panel" aria-labelledby="price-lock-heading">
+      <section
+        ref={priceLockPanelRef}
+        id="price-lock-panel"
+        className="lb-price-lock-panel"
+        aria-labelledby="price-lock-heading"
+      >
         <div className="lb-price-lock-panel-heading">
           <div>
             <p>Price Lock</p>
@@ -392,13 +409,22 @@ export function HospitalDiscoveryTab({
                 </small>
               </strong>
             </div>
-            <p>
-              Valid until{" "}
-              {new Date(selectedQuote.valid_until!).toLocaleString()}
-              {selectedQuote.locked_at
-                ? ` · Locked ${new Date(selectedQuote.locked_at).toLocaleString()}`
-                : ""}
-            </p>
+            {selectedQuote.status === "PRICE_LOCKED" ? (
+              <p>
+                Lock date:{" "}
+                {selectedQuote.locked_at
+                  ? new Date(selectedQuote.locked_at).toLocaleString()
+                  : "not available"}
+                {" · "}
+                Expiry date:{" "}
+                {new Date(selectedQuote.valid_until!).toLocaleString()}
+              </p>
+            ) : (
+              <p>
+                Valid until{" "}
+                {new Date(selectedQuote.valid_until!).toLocaleString()}
+              </p>
+            )}
             <div className="lb-price-lock-terms">
               <div>
                 <strong>Includes</strong>
@@ -437,10 +463,7 @@ export function HospitalDiscoveryTab({
         )}
         {selectedQuote?.status === "PRICE_LOCKED" ? (
           <p className="lb-price-lock-status" role="status">
-            {lockSuccess ? `${lockSuccess} · ` : "Price Locked · Valid until "}
-            {selectedQuote.valid_until
-              ? new Date(selectedQuote.valid_until).toLocaleString()
-              : "date unavailable"}
+            {lockSuccess ?? "Price Locked"}
           </p>
         ) : (
           <div className="lb-price-lock-action">
@@ -453,25 +476,81 @@ export function HospitalDiscoveryTab({
               type="button"
               className="lb-price-lock-button"
               disabled={!canLockSelectedQuote || busy}
-              onClick={async () => {
+              onClick={() => {
                 if (!selectedQuote || !canLockSelectedQuote) return;
                 setLockError(null);
                 setLockSuccess(null);
-                try {
-                  await onLockQuote(selectedQuote.quote_id);
-                  setLockSuccess("Price locked successfully.");
-                } catch (reason) {
-                  setLockError(
-                    reason instanceof Error
-                      ? reason.message
-                      : "Price Lock could not be completed."
-                  );
-                }
+                setShowLockConfirmation(true);
               }}
             >
-              {busy ? "Locking..." : "Lock Confirmed Price"}
+              Lock Price
             </button>
           </div>
+        )}
+        {showLockConfirmation && selectedQuote && (
+          <dialog
+            ref={lockDialogRef}
+            className="lb-lock-confirmation"
+            aria-labelledby="lock-confirmation-heading"
+            onCancel={(event) => {
+              event.preventDefault();
+              setShowLockConfirmation(false);
+            }}
+          >
+            <h3 id="lock-confirmation-heading">Confirm Price Lock</h3>
+            <p>
+              Lock the hospital-confirmed price for{" "}
+              <strong>{medicalCase.target_procedure}</strong> at{" "}
+              <strong>{selectedQuote.hospital_name}</strong>?
+            </p>
+            <strong className="lb-lock-confirmation-amount">
+              {formatCurrency(quoteTotal(selectedQuote, "INR")!, "INR")}
+              {" · "}
+              {formatCurrency(quoteTotal(selectedQuote, "USD")!, "USD")}
+            </strong>
+            <p>
+              This locks the confirmed quote until{" "}
+              {selectedQuote.valid_until
+                ? new Date(selectedQuote.valid_until).toLocaleString()
+                : "its listed expiry"}.
+            </p>
+            {lockError && (
+              <p className="lb-quote-error" role="alert">
+                {lockError}
+              </p>
+            )}
+            <div>
+              <button
+                type="button"
+                className="lb-lock-cancel-button"
+                disabled={busy}
+                onClick={() => setShowLockConfirmation(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="lb-price-lock-button"
+                disabled={busy || !canLockSelectedQuote}
+                onClick={async () => {
+                  setLockError(null);
+                  try {
+                    await onLockQuote(selectedQuote.quote_id);
+                    setLockSuccess("Price locked successfully.");
+                    setShowLockConfirmation(false);
+                  } catch (reason) {
+                    setLockError(
+                      reason instanceof Error
+                        ? reason.message
+                        : "Price Lock could not be completed."
+                    );
+                  }
+                }}
+              >
+                {busy ? "Locking..." : "Confirm Price Lock"}
+              </button>
+            </div>
+          </dialog>
         )}
       </section>
 
@@ -633,7 +712,7 @@ export function HospitalDiscoveryTab({
                   </>
                 ) : (
                   <>
-                    <strong>Request a Quote</strong>
+                    <strong>Request Hospital</strong>
                     <span>
                       {quote ? statusLabel(quote) : "Reliable range unavailable"}
                     </span>
@@ -662,7 +741,10 @@ export function HospitalDiscoveryTab({
                           message:
                             reason instanceof Error
                               ? reason.message
-                              : "Quote request failed.",
+                              : "Hospital request failed.",
+                          caseNotFound:
+                            reason instanceof Error &&
+                            reason.name === "CasePassportNotFoundError",
                         });
                       } finally {
                         setSubmittingHospitalId(null);
@@ -670,13 +752,13 @@ export function HospitalDiscoveryTab({
                     }}
                   >
                     {submittingHospitalId === hospital.id
-                      ? "Submitting..."
-                      : "Request a Quote"}
+                      ? "Sending Request..."
+                      : "Request Hospital"}
                   </button>
                 ) : null}
                 {quoteSuccess?.hospitalId === hospital.id && (
                   <p className="lb-quote-success" role="status">
-                    Quote Requested
+                    Hospital Request Saved · Awaiting Quote
                   </p>
                 )}
                 {quoteError?.hospitalId === hospital.id && (
@@ -684,6 +766,16 @@ export function HospitalDiscoveryTab({
                     {quoteError.message}
                   </p>
                 )}
+                {quoteError?.hospitalId === hospital.id &&
+                  quoteError.caseNotFound && (
+                    <button
+                      type="button"
+                      className="lb-request-quote-button"
+                      onClick={onCreateCase}
+                    >
+                      Create a Case Passport
+                    </button>
+                  )}
                 {quote?.status === "PRICE_LOCKED" ? (
                   <span className="lb-locked-label">Price locked</span>
                 ) : (
@@ -691,7 +783,17 @@ export function HospitalDiscoveryTab({
                     type="button"
                     className="lb-price-lock-button"
                     disabled={busy}
-                    onClick={() => onSelectHospital(hospital.id)}
+                    onClick={() => {
+                      onSelectHospital(hospital.id);
+                      setLockError(null);
+                      setLockSuccess(null);
+                      requestAnimationFrame(() =>
+                        priceLockPanelRef.current?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        })
+                      );
+                    }}
                   >
                     Review Price Lock
                   </button>
