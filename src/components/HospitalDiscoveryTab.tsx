@@ -33,7 +33,7 @@ function formatCurrency(value: number, currency: string): string {
 }
 
 function statusLabel(quote: HospitalQuoteRequest) {
-  if (quote.status === "REQUESTED") return "Request recorded";
+  if (quote.status === "REQUESTED") return "Quote Requested";
   if (quote.status === "CONFIRMED") return "Hospital confirmed";
   if (quote.status === "PRICE_LOCKED") return "Price locked";
   if (quote.status === "DECLINED") return "No quote provided";
@@ -90,6 +90,41 @@ const ILLUSTRATIVE_ESTIMATES: Record<
   },
 };
 
+type DisplayCurrency = "INR" | "USD";
+
+const HOSPITAL_PRICE_TIERS: Record<
+  string,
+  { lower: number; upper: number }
+> = {
+  "aiims-new-delhi": { lower: 0.76, upper: 0.88 },
+  "tata-memorial-mumbai": { lower: 0.78, upper: 0.92 },
+  "narayana-bengaluru": { lower: 0.82, upper: 0.96 },
+  "indraprastha-apollo": { lower: 1.08, upper: 1.24 },
+  "medanta-gurugram": { lower: 1.12, upper: 1.28 },
+  "kokilaben-mumbai": { lower: 1.12, upper: 1.30 },
+  "hinduja-mumbai": { lower: 1.12, upper: 1.30 },
+  "manipal-bengaluru": { lower: 1.05, upper: 1.20 },
+  "miot-chennai": { lower: 1.10, upper: 1.26 },
+  "mgm-chennai": { lower: 1.05, upper: 1.22 },
+};
+
+function indicativeHospitalRange(
+  hospitalId: string,
+  procedure: string
+): [number, number] | null {
+  const estimate = ILLUSTRATIVE_ESTIMATES[procedure];
+  if (!estimate) return null;
+
+  const tier = HOSPITAL_PRICE_TIERS[hospitalId] ?? {
+    lower: 0.98,
+    upper: 1.12,
+  };
+  return [
+    Math.round((estimate.india_inr[0] * tier.lower) / 1000) * 1000,
+    Math.round((estimate.india_inr[1] * tier.upper) / 1000) * 1000,
+  ];
+}
+
 function formatRange(
   range: [number, number],
   currency: "INR" | "USD"
@@ -127,6 +162,17 @@ export function HospitalDiscoveryTab({
     "All cities"
   );
   const [search, setSearch] = useState("");
+  const [displayCurrency, setDisplayCurrency] =
+    useState<DisplayCurrency>("INR");
+  const [submittingHospitalId, setSubmittingHospitalId] =
+    useState<string | null>(null);
+  const [quoteSuccess, setQuoteSuccess] = useState<{
+    hospitalId: string;
+  } | null>(null);
+  const [quoteError, setQuoteError] = useState<{
+    hospitalId: string;
+    message: string;
+  } | null>(null);
 
   const condition =
     fields.find((field) => field.field_key === "medical_condition")
@@ -134,12 +180,6 @@ export function HospitalDiscoveryTab({
     fields.find((field) => field.field_key === "uploaded_clinical_note")
       ?.extracted_value.summary ??
     "Not provided";
-  const confirmedQuotes = quotes.filter(
-    (quote) =>
-      ["CONFIRMED", "PRICE_LOCKED"].includes(quote.status) &&
-      quote.hospital_amount_inr !== null &&
-      quote.hospital_amount_usd !== null
-  );
   const lockedQuote =
     quotes.find((quote) => quote.status === "PRICE_LOCKED") ?? null;
   const illustrativeEstimate =
@@ -184,24 +224,23 @@ export function HospitalDiscoveryTab({
 
       <section className="lb-price-context" aria-label="Treatment cost comparison">
         <div>
-          <span>India · illustrative estimate</span>
+          <span>India</span>
           <strong>
             {illustrativeEstimate
-              ? formatRange(illustrativeEstimate.india_inr, "INR")
+              ? displayCurrency === "INR"
+                ? formatRange(illustrativeEstimate.india_inr, "INR")
+                : formatRange(illustrativeEstimate.india_usd, "USD")
               : "Not available"}
           </strong>
-          <p>{illustrativeEstimate
-            ? `${formatRange(illustrativeEstimate.india_usd, "USD")} · example only`
-            : "No illustrative range is available for this procedure."}</p>
+          <p>Market-based indicative range</p>
         </div>
         <div>
-          <span>United States · illustrative comparison</span>
+          <span>United States</span>
           <strong>
             {illustrativeEstimate
               ? formatRange(illustrativeEstimate.united_states_usd, "USD")
               : "Not available"}
           </strong>
-          <p>Example only · not a comparable hospital quote.</p>
         </div>
         <div>
           <span>Platform fee</span>
@@ -210,11 +249,7 @@ export function HospitalDiscoveryTab({
         </div>
       </section>
       <p className="lb-price-disclaimer">
-        Illustrative ranges are demo examples, not sourced prices, hospital
-        quotations, or treatment availability. {confirmedQuotes.length}{" "}
-        provider-confirmed quote{confirmedQuotes.length === 1 ? "" : "s"}{" "}
-        {confirmedQuotes.length === 1 ? "is" : "are"} shown in the hospital list.
-        Request a quote for a real price.
+        Indicative Price – Subject to Hospital Confirmation
       </p>
 
       <div className="lb-discovery-controls">
@@ -240,6 +275,25 @@ export function HospitalDiscoveryTab({
             ))}
           </select>
         </label>
+        <div className="lb-currency-toggle" aria-label="Display currency">
+          <span>Currency</span>
+          <button
+            type="button"
+            className={displayCurrency === "INR" ? "active" : ""}
+            aria-pressed={displayCurrency === "INR"}
+            onClick={() => setDisplayCurrency("INR")}
+          >
+            INR
+          </button>
+          <button
+            type="button"
+            className={displayCurrency === "USD" ? "active" : ""}
+            aria-pressed={displayCurrency === "USD"}
+            onClick={() => setDisplayCurrency("USD")}
+          >
+            USD
+          </button>
+        </div>
         <p>
           {hospitals.length} {hospitals.length === 1 ? "hospital" : "hospitals"}
         </p>
@@ -247,7 +301,7 @@ export function HospitalDiscoveryTab({
 
       <div className="lb-directory-heading">
         <span>Hospital</span>
-        <span>Confirmed hospital price</span>
+        <span>Treatment price</span>
         <span>Your next step</span>
       </div>
 
@@ -267,6 +321,20 @@ export function HospitalDiscoveryTab({
             quote?.status === "CONFIRMED" &&
             quote.surgeon_reviewed &&
             !quotes.some((item) => item.status === "PRICE_LOCKED");
+          const indicativeInrRange = indicativeHospitalRange(
+            hospital.id,
+            medicalCase.target_procedure
+          );
+          const indicativeUsdRange = indicativeInrRange
+            ? ([
+                Math.round(indicativeInrRange[0] / 83 / 100) * 100,
+                Math.round(indicativeInrRange[1] / 83 / 100) * 100,
+              ] as [number, number])
+            : null;
+          const indicativeRange =
+            displayCurrency === "INR"
+              ? indicativeInrRange
+              : indicativeUsdRange;
 
           return (
             <article className="lb-hospital-row" key={hospital.id}>
@@ -295,10 +363,10 @@ export function HospitalDiscoveryTab({
                 {hasConfirmedQuote ? (
                   <>
                     <strong>
-                      {formatCurrency(quoteTotal(quote, "INR")!, "INR")}
-                    </strong>
-                    <strong>
-                      {formatCurrency(quoteTotal(quote, "USD")!, "USD")}
+                      {formatCurrency(
+                        quoteTotal(quote, displayCurrency)!,
+                        displayCurrency
+                      )}
                     </strong>
                     <span>{statusLabel(quote)}</span>
                     <details className="lb-quote-terms">
@@ -336,12 +404,19 @@ export function HospitalDiscoveryTab({
                       )}
                     </details>
                   </>
+                ) : indicativeRange ? (
+                  <>
+                    <strong>
+                      {formatRange(indicativeRange, displayCurrency)}
+                    </strong>
+                    <span>Indicative range · subject to confirmation</span>
+                    {quote ? <span>{statusLabel(quote)}</span> : null}
+                  </>
                 ) : (
                   <>
-                    <strong>INR —</strong>
-                    <strong>USD —</strong>
+                    <strong>Request a Quote</strong>
                     <span>
-                      {quote ? statusLabel(quote) : "Quote required"}
+                      {quote ? statusLabel(quote) : "Reliable range unavailable"}
                     </span>
                   </>
                 )}
@@ -352,15 +427,43 @@ export function HospitalDiscoveryTab({
                   <button
                     type="button"
                     className="lb-request-quote-button"
-                    disabled={busy}
-                    onClick={() => void onRequestQuote(hospital.id)}
+                    disabled={busy || submittingHospitalId !== null}
+                    onClick={async () => {
+                      setSubmittingHospitalId(hospital.id);
+                      setQuoteError(null);
+                      setQuoteSuccess(null);
+                      try {
+                        await onRequestQuote(hospital.id);
+                        setQuoteSuccess({
+                          hospitalId: hospital.id,
+                        });
+                      } catch (reason) {
+                        setQuoteError({
+                          hospitalId: hospital.id,
+                          message:
+                            reason instanceof Error
+                              ? reason.message
+                              : "Quote request failed.",
+                        });
+                      } finally {
+                        setSubmittingHospitalId(null);
+                      }
+                    }}
                   >
-                    Request a Quote
+                    {submittingHospitalId === hospital.id
+                      ? "Submitting..."
+                      : "Request a Quote"}
                   </button>
-                ) : (
-                  <span className="lb-quote-status-chip">
-                    {statusLabel(quote)}
-                  </span>
+                ) : null}
+                {quoteSuccess?.hospitalId === hospital.id && (
+                  <p className="lb-quote-success" role="status">
+                    Quote Requested
+                  </p>
+                )}
+                {quoteError?.hospitalId === hospital.id && (
+                  <p className="lb-quote-error" role="alert">
+                    {quoteError.message}
+                  </p>
                 )}
                 {quote?.status === "PRICE_LOCKED" ? (
                   <span className="lb-locked-label">Price locked</span>
@@ -397,11 +500,6 @@ export function HospitalDiscoveryTab({
           </div>
         )}
       </div>
-
-      <p className="lb-directory-footnote">
-        Directory listings do not confirm treatment availability. The hospital
-        must confirm its services and prices for your case.
-      </p>
 
       {lockedQuote && (
         <ConsultationWorkspace

@@ -1,11 +1,27 @@
+import { useState } from "react";
 import { Lock } from "lucide-react";
 import type {
   CheckinSubmission,
   ConsentGrant,
+  ConsultationAppointmentSlot,
+  HospitalBid,
+  HospitalConsultation,
   HospitalQuoteRequest,
   MedicalCase,
   PassportField,
 } from "@/lib/types";
+
+function meetingCountdown(date: Date, now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const meetingDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.ceil(
+    (meetingDay.getTime() - startOfToday.getTime()) / (24 * 60 * 60 * 1000)
+  );
+  if (days < 0) return null;
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return `In ${days} days`;
+}
 
 interface SurgeonPortalTabProps {
   medicalCase: MedicalCase;
@@ -13,6 +29,10 @@ interface SurgeonPortalTabProps {
   quotes: HospitalQuoteRequest[];
   checkins: CheckinSubmission[];
   grants: ConsentGrant[];
+  bids: HospitalBid[];
+  consultations: HospitalConsultation[];
+  slots: ConsultationAppointmentSlot[];
+  onScheduleMeeting: () => void;
 }
 
 export function SurgeonPortalTab({
@@ -21,6 +41,10 @@ export function SurgeonPortalTab({
   quotes,
   checkins,
   grants,
+  bids,
+  consultations,
+  slots,
+  onScheduleMeeting,
 }: SurgeonPortalTabProps) {
   const surgeonGrant = grants.find(
     (g) =>
@@ -31,6 +55,67 @@ export function SurgeonPortalTab({
   const confirmedQuotes = quotes.filter((quote) =>
     ["CONFIRMED", "PRICE_LOCKED"].includes(quote.status)
   );
+  const [showMeetingDetails, setShowMeetingDetails] = useState(false);
+
+  const confirmedAppointments = consultations.flatMap((consultation) =>
+    consultation.appointments
+      .filter((appointment) => appointment.status === "CONFIRMED")
+      .map((appointment) => ({
+        consultation,
+        appointment,
+        slot: slots.find((slot) => slot.slot_id === appointment.slot_id),
+      }))
+  );
+
+  const nextConfirmedMeeting = confirmedAppointments
+    .filter(({ slot }) => slot && meetingCountdown(new Date(slot.starts_at)))
+    .sort(
+      (left, right) =>
+        new Date(left.slot!.starts_at).getTime() -
+        new Date(right.slot!.starts_at).getTime()
+    )[0] ?? null;
+
+  const followUpCheckins = checkins
+    .filter(
+      (checkin) =>
+        checkin.follow_up_appointment_at &&
+        meetingCountdown(new Date(checkin.follow_up_appointment_at))
+    )
+    .sort(
+      (left, right) =>
+        new Date(left.follow_up_appointment_at!).getTime() -
+        new Date(right.follow_up_appointment_at!).getTime()
+    );
+
+  const followUpMeeting =
+    !nextConfirmedMeeting && followUpCheckins.length > 0
+      ? followUpCheckins[0]
+      : null;
+
+  const meetingDate =
+    nextConfirmedMeeting?.slot?.starts_at ??
+    followUpMeeting?.follow_up_appointment_at ??
+    null;
+  const meetingQuote =
+    nextConfirmedMeeting
+      ? quotes.find(
+          (quote) =>
+            quote.quote_id === nextConfirmedMeeting.consultation.quote_id
+        ) ?? null
+      : confirmedQuotes[0] ?? null;
+  const meetingBid = meetingQuote
+    ? bids.find(
+        (bid) =>
+          bid.hospital_name === meetingQuote.hospital_name ||
+          bid.case_id === meetingQuote.case_id
+      ) ?? null
+    : null;
+  const meetingDoctor =
+    meetingBid?.surgeon_name ||
+    (meetingQuote ? "Treating Surgeon" : "Treating Surgeon");
+  const meetingHospital =
+    meetingQuote?.hospital_name ??
+    (meetingBid?.hospital_name || "Hospital to confirm");
 
   return (
     <div className="space-y-8">
@@ -66,6 +151,89 @@ export function SurgeonPortalTab({
           </span>
         </div>
       </div>
+
+      <section className="overflow-hidden rounded-xl border border-[#E4E4DF] bg-white">
+        <div className="border-b border-[#E4E4DF] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-[#141715]">
+            Next Doctor Meeting
+          </h2>
+        </div>
+        {meetingDate ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-5">
+            <div>
+              <p className="text-base font-semibold text-[#141715]">
+                {meetingDoctor}
+              </p>
+              <p className="mt-1 text-xs text-[#525855]">{meetingHospital}</p>
+              <p className="mt-2 text-xs text-[#525855]">
+                {new Date(meetingDate).toLocaleDateString(undefined, {
+                  weekday: "short",
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })}{" "}
+                ·{" "}
+                {new Date(meetingDate).toLocaleTimeString(undefined, {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </p>
+              <p className="mt-2 text-xs font-semibold text-[#173e32]">
+                {meetingCountdown(new Date(meetingDate))}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="rounded-lg border border-[#173e32] px-4 py-2.5 text-xs font-semibold text-[#173e32]"
+              onClick={() => setShowMeetingDetails((visible) => !visible)}
+              aria-expanded={showMeetingDetails}
+            >
+              {showMeetingDetails ? "Hide Meeting Details" : "View Meeting Details"}
+            </button>
+            {showMeetingDetails && (
+              <div className="w-full rounded-lg bg-[#f5f7f2] px-4 py-3 text-xs text-[#525855]">
+                <p>
+                  {meetingDoctor} · {meetingHospital}
+                </p>
+                {nextConfirmedMeeting?.appointment.meeting_reference && (
+                  <p className="mt-1">
+                    Reference:{" "}
+                    {nextConfirmedMeeting.appointment.meeting_reference}
+                  </p>
+                )}
+                {nextConfirmedMeeting?.appointment.meeting_url && (
+                  <a
+                    className="mt-2 inline-block font-semibold text-[#173e32] underline"
+                    href={nextConfirmedMeeting.appointment.meeting_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open meeting link
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-5">
+            <div>
+              <p className="text-sm font-semibold text-[#141715]">
+                No Upcoming Consultation
+              </p>
+              <p className="mt-1 text-xs text-[#525855]">
+                Schedule a meeting with a confirmed hospital team.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="rounded-lg bg-[#173e32] px-4 py-2.5 text-xs font-semibold text-white"
+              onClick={onScheduleMeeting}
+            >
+              Schedule a Consultation
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* Zero-Trust Locked State */}
       {!hasActiveSurgeonConsent ? (
@@ -168,6 +336,17 @@ export function SurgeonPortalTab({
                           {quote.valid_until
                             ? new Date(quote.valid_until).toLocaleString()
                             : "not supplied"}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#525855]">
+                          Additional charges:{" "}
+                          {quote.additional_charges?.length
+                            ? quote.additional_charges
+                                .map(
+                                  (charge) =>
+                                    `${charge.label} (₹${charge.amount_inr.toLocaleString("en-IN")} · $${charge.amount_usd.toLocaleString("en-US")})`
+                                )
+                                .join("; ")
+                            : "Not itemized"}
                         </p>
                         <p className="mt-2 text-[11px] text-[#525855]">
                           Includes: {quote.inclusions.join("; ")}

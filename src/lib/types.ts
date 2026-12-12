@@ -197,6 +197,7 @@ export interface HospitalTreatmentPayment {
   status:
     | "INITIALIZING"
     | "CREATED"
+    | "VERIFY_PENDING"
     | "CAPTURED"
     | "TRANSFER_PENDING"
     | "SETTLEMENT_PENDING"

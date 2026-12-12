@@ -78,16 +78,11 @@ button:active:not(:disabled) {
   min-height: 44px;
 }
 
-.lb-brand-mark {
-  display: grid;
+.lb-brand-logo {
+  display: block;
   width: 42px;
-  height: 42px;
-  place-items: center;
-  border: 1px solid rgba(185, 242, 39, 0.55);
-  border-radius: 50%;
-  color: var(--electric);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  height: auto;
+  flex: 0 0 auto;
 }
 
 .lb-brand p {
@@ -97,7 +92,7 @@ button:active:not(:disabled) {
   line-height: 1;
 }
 
-.lb-brand span:not(.lb-brand-mark) {
+.lb-brand span {
   display: block;
   margin-top: 5px;
   color: #96a69d;
@@ -716,16 +711,50 @@ button:active:not(:disabled) {
 .lb-price-disclaimer {
   margin: 12px 0 0;
   color: #59645d;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: right;
 }
 
 .lb-discovery-controls {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 240px auto;
+  grid-template-columns: minmax(220px, 1fr) 220px 164px auto;
   align-items: center;
   gap: 16px;
   margin: 32px 0 16px;
+}
+
+.lb-currency-toggle {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  min-height: 54px;
+  padding: 5px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+}
+
+.lb-currency-toggle > span {
+  margin: 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.lb-currency-toggle button {
+  height: 42px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lb-currency-toggle button.active {
+  background: var(--ink);
+  color: #ffffff;
 }
 
 .lb-hospital-search {
@@ -917,6 +946,29 @@ button:active:not(:disabled) {
   gap: 10px;
 }
 
+.lb-quote-success,
+.lb-quote-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.lb-quote-success {
+  border-color: #b9ccc3;
+  background: #edf4f1;
+  color: #11382f;
+  font-weight: 700;
+}
+
+.lb-quote-error {
+  border-color: #d9aaa5;
+  background: #fff7f6;
+  color: #8f2f27;
+}
+
 .lb-request-quote-button,
 .lb-price-lock-button {
   min-height: 48px;
@@ -952,7 +1004,6 @@ button:active:not(:disabled) {
   opacity: 0.48;
 }
 
-.lb-quote-status-chip,
 .lb-locked-label {
   display: flex;
   min-height: 48px;
@@ -986,16 +1037,10 @@ button:active:not(:disabled) {
   font-size: 24px;
 }
 
-.lb-empty-directory p,
-.lb-directory-footnote {
+.lb-empty-directory p {
   color: var(--muted);
   font-size: 15px;
   line-height: 1.6;
-}
-
-.lb-directory-footnote {
-  max-width: 800px;
-  margin: 16px 0 0;
 }
 
 .lb-quote-requests {
@@ -1834,6 +1879,14 @@ button:active:not(:disabled) {
 
   .lb-directory-heading {
     display: none;
+  }
+
+  .lb-discovery-controls {
+    grid-template-columns: minmax(220px, 1fr) 220px 164px;
+  }
+
+  .lb-discovery-controls > p {
+    grid-column: 1 / -1;
   }
 
   .lb-hospital-row {

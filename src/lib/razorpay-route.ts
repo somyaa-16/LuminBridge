@@ -5,6 +5,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function getHospitalRouteAccountId(hospitalId: string): string | null {
+  if (process.env.HOSPITAL_TREATMENT_PAYMENTS_ENABLED !== "true") {
+    return null;
+  }
   const configuredHospitalId =
     process.env.HOSPITAL_RAZORPAY_ROUTE_HOSPITAL_ID;
   const accountId = process.env.HOSPITAL_RAZORPAY_ROUTE_LINKED_ACCOUNT_ID;

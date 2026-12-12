@@ -167,7 +167,8 @@ async function refreshHospitalRouteStatus(
   if (!payment.captured_at) payment.captured_at = new Date().toISOString();
   if (
     payment.status === "CREATED" ||
-    payment.status === "INITIALIZING"
+    payment.status === "INITIALIZING" ||
+    payment.status === "VERIFY_PENDING"
   ) {
     payment.status = "CAPTURED";
     auditHospitalPayment(payment, "VERIFY_CAPTURED_HOSPITAL_TREATMENT_PAYMENT");
@@ -280,6 +281,7 @@ export async function GET(request: Request) {
     keySecret &&
     [
       "CAPTURED",
+      "VERIFY_PENDING",
       "TRANSFER_PENDING",
       "SETTLEMENT_PENDING",
       "TRANSFER_FAILED",
@@ -489,7 +491,7 @@ export async function POST(request: Request) {
       const routeAccountId = getHospitalRouteAccountId(quote.hospital_id);
       if (!keyId || !keySecret || !routeAccountId) {
         return failure(
-          "Hospital checkout is unavailable until Razorpay Route is approved, this hospital's linked account is configured, and INR payments are enabled. No order was created.",
+          "Hospital checkout is unavailable until it is explicitly enabled, Razorpay Route is approved, this hospital's linked account is configured, and INR payments are enabled. No order was created.",
           503
         );
       }
@@ -784,9 +786,12 @@ export async function POST(request: Request) {
       if (!keyId || !keySecret) {
         return failure("Razorpay hospital payment verification is not configured.", 503);
       }
+      if (!payment.razorpay_order_id) {
+        return failure("The hospital payment order is not ready for verification.", 409);
+      }
       if (
         !hasValidCheckoutSignature(
-          payment.razorpay_order_id!,
+          payment.razorpay_order_id,
           paymentId,
           signature,
           keySecret
@@ -810,6 +815,9 @@ export async function POST(request: Request) {
       }
 
       payment.razorpay_payment_id = paymentId;
+      if (payment.status === "CREATED") {
+        payment.status = "VERIFY_PENDING";
+      }
       try {
         await refreshHospitalRouteStatus(payment, keyId, keySecret);
       } catch (error) {

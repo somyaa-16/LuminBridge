@@ -31,6 +31,9 @@ export const metadata: Metadata = {
   title: "LuminBridge — Patient-First Medical Travel Infrastructure",
   description:
     "Neutral, zero-commission medical travel platform turning patient records into a verified Case Passport, transparent hospital quotations, and consented care coordination.",
+  icons: {
+    icon: "/luminbridge-logo.png",
+  },
 };
 
 export default function RootLayout({

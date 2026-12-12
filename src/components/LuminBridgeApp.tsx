@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import {
   Archive,
   BriefcaseMedical,
@@ -22,7 +23,10 @@ import type {
   ConsentStatus,
   EscalationEvaluation,
   EmotionalWellbeingOption,
+  HospitalBid,
+  HospitalConsultation,
   HospitalQuoteRequest,
+  ConsultationAppointmentSlot,
   MedicalCase,
   PassportField,
   SourceDocument,
@@ -96,6 +100,11 @@ export function LuminBridgeApp() {
     broken_at_audit_id: null as string | null,
   });
   const [hospitalQuotes, setHospitalQuotes] = useState<HospitalQuoteRequest[]>([]);
+  const [hospitalBids, setHospitalBids] = useState<HospitalBid[]>([]);
+  const [consultations, setConsultations] =
+    useState<HospitalConsultation[]>([]);
+  const [consultationSlots, setConsultationSlots] =
+    useState<ConsultationAppointmentSlot[]>([]);
   const [checkins, setCheckins] = useState<CheckinSubmission[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,6 +158,12 @@ export function LuminBridgeApp() {
           setConsentGrants([]);
           setAuditLog([]);
         }
+        setHospitalBids(data.bids ?? []);
+        setCheckins(
+          matchedCase
+            ? forCase(data.checkins as CheckinSubmission[] | undefined, matchedCase.case_id)
+            : []
+        );
         setAuditIntegrity(
           data.auditIntegrity ?? {
             valid: true,
@@ -232,6 +247,64 @@ export function LuminBridgeApp() {
       cancelled = true;
     };
   }, [medicalCase?.case_id]);
+
+  useEffect(() => {
+    const caseId = medicalCase?.case_id;
+    if (!caseId) {
+      return;
+    }
+
+    let cancelled = false;
+    const relevantQuotes = hospitalQuotes.filter(
+      (quote) => quote.status === "CONFIRMED" || quote.status === "PRICE_LOCKED"
+    );
+
+    if (relevantQuotes.length === 0) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) {
+          setConsultations([]);
+          setConsultationSlots([]);
+        }
+      });
+      return;
+    }
+
+    Promise.all(
+      relevantQuotes.map(async (quote) => {
+        const response = await fetch(
+          `/api/consultations?case_id=${encodeURIComponent(caseId)}&quote_id=${encodeURIComponent(quote.quote_id)}`,
+          { cache: "no-store" }
+        );
+        const data = await response.json();
+        return response.ok
+          ? {
+              consultation: data.consultation as HospitalConsultation | null,
+              slots: (data.slots ?? []) as ConsultationAppointmentSlot[],
+            }
+          : { consultation: null, slots: [] };
+      })
+    )
+      .then((results) => {
+        if (cancelled) return;
+        setConsultations(
+          results.flatMap((result) =>
+            result.consultation ? [result.consultation] : []
+          )
+        );
+        setConsultationSlots(
+          results.flatMap((result) => result.slots)
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setConsultations([]);
+        setConsultationSlots([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [medicalCase?.case_id, hospitalQuotes]);
 
   useEffect(() => {
     if (!medicalCase) return;
@@ -429,9 +502,7 @@ export function LuminBridgeApp() {
       action: "request_quote",
       case_id: medicalCase.case_id,
       hospital_id: hospitalId,
-    }).catch((reason) =>
-      setError(reason instanceof Error ? reason.message : "Quote request failed")
-    );
+    });
   };
 
   const handleQuoteLock = async (quoteId: string) => {
@@ -519,7 +590,13 @@ export function LuminBridgeApp() {
       <main className="lb-shell lb-intake-shell">
         <aside className="lb-rail">
           <div className="lb-brand" aria-label="LuminBridge">
-            <span className="lb-brand-mark">LB</span>
+            <Image
+              src="/luminbridge-logo.png"
+              alt=""
+              width={673}
+              height={568}
+              className="lb-brand-logo"
+            />
             <div>
               <p>LuminBridge</p>
               <span>International care</span>
@@ -551,7 +628,13 @@ export function LuminBridgeApp() {
     <main className="lb-shell">
       <aside className="lb-rail">
         <div className="lb-brand" aria-label="LuminBridge">
-          <span className="lb-brand-mark">LB</span>
+          <Image
+            src="/luminbridge-logo.png"
+            alt=""
+            width={673}
+            height={568}
+            className="lb-brand-logo"
+          />
           <div>
             <p>LuminBridge</p>
             <span>International care</span>
@@ -643,6 +726,10 @@ export function LuminBridgeApp() {
               quotes={hospitalQuotes}
               checkins={checkins}
               grants={consentGrants}
+              bids={hospitalBids}
+              consultations={consultations}
+              slots={consultationSlots}
+              onScheduleMeeting={() => setActiveTab("bids")}
             />
           )}
         </div>

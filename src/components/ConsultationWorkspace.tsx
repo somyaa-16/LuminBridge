@@ -1,7 +1,7 @@
 "use client";
 
 import Script from "next/script";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { HOSPITAL_DIRECTORY } from "@/lib/hospital-directory";
 import type {
   ConsultationAppointment,
@@ -33,6 +33,7 @@ interface RazorpayCheckoutOptions {
   description: string;
   order_id: string;
   theme: { color: string };
+  modal?: { ondismiss?: () => void };
   handler: (response: RazorpayCheckoutResponse) => void;
 }
 
@@ -65,6 +66,7 @@ interface HospitalPaymentView {
   status:
     | "INITIALIZING"
     | "CREATED"
+    | "VERIFY_PENDING"
     | "CAPTURED"
     | "TRANSFER_PENDING"
     | "SETTLEMENT_PENDING"
@@ -101,6 +103,8 @@ function hospitalPaymentStatus(payment: HospitalPaymentView | null): string {
       return "Preparing checkout";
     case "CREATED":
       return "Checkout ready";
+    case "VERIFY_PENDING":
+      return "Verifying captured payment";
     case "CAPTURED":
       return "Payment captured";
     case "TRANSFER_PENDING":
@@ -134,6 +138,7 @@ export function ConsultationWorkspace({
   const [hospitalCheckoutAvailable, setHospitalCheckoutAvailable] =
     useState(false);
   const [scriptReady, setScriptReady] = useState(false);
+  const [checkoutActive, setCheckoutActive] = useState(false);
   const [consultation, setConsultation] = useState<ConsultationView | null>(
     null
   );
@@ -181,7 +186,7 @@ export function ConsultationWorkspace({
     setSlots(data.slots ?? []);
   };
 
-  const loadPayments = async () => {
+  const loadPayments = useCallback(async (applyToState = true) => {
     const response = await fetch(
       `/api/payments?quote_id=${encodeURIComponent(quote.quote_id)}`,
       { cache: "no-store" }
@@ -190,14 +195,16 @@ export function ConsultationWorkspace({
     if (!response.ok) {
       throw new Error(data.error || "Unable to load payment status.");
     }
-    setPayment(data.payment ?? null);
-    setHospitalPayment(data.hospital_payment ?? null);
-    setCheckoutAvailable(Boolean(data.checkout_available));
-    setHospitalCheckoutAvailable(
-      Boolean(data.hospital_checkout_available)
-    );
+    if (applyToState) {
+      setPayment(data.payment ?? null);
+      setHospitalPayment(data.hospital_payment ?? null);
+      setCheckoutAvailable(Boolean(data.checkout_available));
+      setHospitalCheckoutAvailable(
+        Boolean(data.hospital_checkout_available)
+      );
+    }
     return data;
-  };
+  }, [quote.quote_id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -205,8 +212,14 @@ export function ConsultationWorkspace({
       setLoading(true);
       setError(null);
       try {
-        const data = await loadPayments();
+        const data = await loadPayments(false);
         if (cancelled) return;
+        setPayment(data.payment ?? null);
+        setHospitalPayment(data.hospital_payment ?? null);
+        setCheckoutAvailable(Boolean(data.checkout_available));
+        setHospitalCheckoutAvailable(
+          Boolean(data.hospital_checkout_available)
+        );
         if (data.payment?.status === "PAID") {
           const consultationResponse = await fetch(
             `/api/consultations?case_id=${encodeURIComponent(medicalCase.case_id)}&quote_id=${encodeURIComponent(quote.quote_id)}`,
@@ -238,7 +251,7 @@ export function ConsultationWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [medicalCase.case_id, quote.quote_id]);
+  }, [loadPayments, medicalCase.case_id, quote.quote_id]);
 
   const handleCheckout = async () => {
     setBusy(true);
@@ -257,6 +270,7 @@ export function ConsultationWorkspace({
       if (!response.ok) throw new Error(data.error || "Payment order unavailable.");
       if (data.payment?.status === "PAID") {
         setPayment(data.payment);
+        await loadPayments();
         await loadConsultation();
         return;
       }
@@ -272,7 +286,12 @@ export function ConsultationWorkspace({
         description: "Patient facilitation fee · consultation access",
         order_id: data.order_id,
         theme: { color: "#173e32" },
+        modal: {
+          ondismiss: () => setCheckoutActive(false),
+        },
         handler: (checkoutResponse) => {
+          setCheckoutActive(false);
+          setBusy(true);
           void (async () => {
             try {
               const verificationResponse = await fetch("/api/payments", {
@@ -293,6 +312,7 @@ export function ConsultationWorkspace({
               }
               setPayment(verification.payment);
               setNotice("Captured payment verified. Consultation access is now available.");
+              await loadPayments();
               await loadConsultation();
             } catch (reason) {
               setError(
@@ -300,12 +320,16 @@ export function ConsultationWorkspace({
                   ? reason.message
                   : "Razorpay payment could not be verified."
               );
+            } finally {
+              setBusy(false);
             }
           })();
         },
       });
+      setCheckoutActive(true);
       checkout.open();
     } catch (reason) {
+      setCheckoutActive(false);
       setError(
         reason instanceof Error ? reason.message : "Checkout could not start."
       );
@@ -351,7 +375,11 @@ export function ConsultationWorkspace({
         description: "Hospital treatment payment · routed to hospital",
         order_id: data.order_id,
         theme: { color: "#173e32" },
+        modal: {
+          ondismiss: () => setCheckoutActive(false),
+        },
         handler: (checkoutResponse) => {
+          setCheckoutActive(false);
           void (async () => {
             setBusy(true);
             try {
@@ -394,8 +422,10 @@ export function ConsultationWorkspace({
           })();
         },
       });
+      setCheckoutActive(true);
       checkout.open();
     } catch (reason) {
+      setCheckoutActive(false);
       setError(
         reason instanceof Error
           ? reason.message
@@ -711,6 +741,7 @@ export function ConsultationWorkspace({
               !checkoutAvailable ||
               !scriptReady ||
               busy ||
+              checkoutActive ||
               payment?.status === "INITIALIZING"
             }
             onClick={() => void handleCheckout()}
@@ -847,7 +878,8 @@ export function ConsultationWorkspace({
                         disabled={
                           !hospitalCheckoutAvailable ||
                           !scriptReady ||
-                          busy
+                          busy ||
+                          checkoutActive
                         }
                         onClick={() => void handleHospitalCheckout()}
                       >
@@ -860,6 +892,7 @@ export function ConsultationWorkspace({
                     )}
                     {hospitalPayment &&
                       [
+                        "VERIFY_PENDING",
                         "CAPTURED",
                         "TRANSFER_PENDING",
                         "SETTLEMENT_PENDING",
@@ -888,9 +921,10 @@ export function ConsultationWorkspace({
                     )}
                     {!hospitalCheckoutAvailable && (
                       <p className="lb-consultation-unavailable">
-                        Hospital payment is unavailable until Razorpay Route,
-                        INR payments, and this hospital&apos;s linked account are
-                        configured. No hospital payment was taken.
+                        Hospital payment stays unavailable until explicitly
+                        enabled, Razorpay Route and INR payments are approved,
+                        and this hospital&apos;s linked account is configured.
+                        No hospital payment was taken.
                       </p>
                     )}
                   </div>

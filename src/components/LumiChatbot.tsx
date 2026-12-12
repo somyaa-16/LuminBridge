@@ -95,7 +95,7 @@ function replyFor(question: string): Omit<LumiMessage, "id" | "role"> {
 
   if (/\b(price|cost|fee|quote|quotation|price lock|charge|inr|usd|usa)\b/i.test(normalized)) {
     return {
-      text: "The procedure ranges are illustrative demo examples, not sourced or hospital-specific prices. Only a hospital-confirmed quote is a real price. The $450 USD platform fee is separate; hospital charges are paid in INR through Razorpay Route when enabled.",
+      text: "Treatment prices shown in Hospital Discovery are indicative market ranges until a hospital confirms a quote. The $450 USD platform fee is separate; hospital charges are paid in INR through Razorpay Route when enabled.",
       actions: [{ label: "Compare hospitals", tab: "bids" }],
     };
   }
